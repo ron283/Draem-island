@@ -1464,3 +1464,75 @@ async function shareWhatsApp(){
   addButtons();
 })();
 </script>
+<script>
+(function(){
+  function addRow(sectionId,name,amount){
+    const totalEl=document.getElementById("total_"+sectionId);
+    if(!totalEl)return null;
+    const box=totalEl.parentElement;
+    const i=document.querySelectorAll('[data-supplier-name="'+sectionId+'"]').length;
+    const d=document.createElement("div");
+    d.className="supplier";
+    d.innerHTML=
+      '<div><label>שם ספק</label>'+
+      '<input data-supplier-name="'+sectionId+'" data-index="'+i+'" placeholder="שם ספק" list="supplierList" autocomplete="off"></div>'+
+      '<div><label>סכום</label>'+
+      '<input type="number" min="0" step="0.01" class="supplierAmount" data-supplier-amount="'+sectionId+'" data-index="'+i+'" oninput="calculate()"></div>';
+    d.querySelector("[data-supplier-name]").value=name||"";
+    d.querySelector("[data-supplier-amount]").value=amount||"";
+    // מציבים לפני הכפתור/הערות/סה"כ הראשון שמופיע אחרי שורות הספקים
+    const btn=box.parentNode.querySelector('[data-add-supplier="'+sectionId+'"]');
+    box.parentNode.insertBefore(d,btn||box);
+    return d;
+  }
+
+  function addButtons(){
+    if(typeof settings==="undefined")return;
+    settings.forEach(section=>{
+      const totalEl=document.getElementById("total_"+section.id);
+      if(!totalEl)return;
+      const box=totalEl.parentElement;
+      if(box.parentNode.querySelector('[data-add-supplier="'+section.id+'"]'))return;
+      const b=document.createElement("button");
+      b.type="button";
+      b.className="secondary";
+      b.textContent="+ ספק";
+      b.setAttribute("data-add-supplier",section.id);
+      b.addEventListener("click",function(){
+        const row=addRow(section.id);
+        if(row)row.querySelector("input").focus();
+      });
+      box.parentNode.insertBefore(b,box);
+    });
+  }
+
+  // שחזור שורות נוספות מדוח שמור
+  function restore(data){
+    const saved=(data&&data.suppliers)||{};
+    settings.forEach(section=>{
+      const list=saved[section.id]||[];
+      for(let i=section.suppliers;i<list.length;i++){
+        const s=list[i]||{};
+        addRow(section.id,s.name,s.amount);
+      }
+    });
+  }
+
+  const origRender=window.renderSections;
+  window.renderSections=function(data){
+    origRender.apply(this,arguments);
+    addButtons();
+    restore(data);
+    calculate();
+  };
+
+  // אם הטופס כבר נבנה לפני שהבלוק רץ
+  addButtons();
+
+  // גיבוי: אם משהו בנה את הטופס בדרך אחרת, מוסיפים כפתורים כשה-DOM משתנה
+  const target=document.getElementById("sections");
+  if(target){
+    new MutationObserver(addButtons).observe(target,{childList:true});
+  }
+})();
+</script>
