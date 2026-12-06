@@ -929,3 +929,80 @@ async function shareWhatsApp(){
   });
 })();
 </script>
+<script>
+(function(){
+  const KEY="supplierNames";
+
+  function load(){
+    try{return JSON.parse(localStorage.getItem(KEY)||"[]")}catch(e){return []}
+  }
+  function save(list){
+    try{localStorage.setItem(KEY,JSON.stringify(list))}catch(e){}
+  }
+
+  // רשימת ההצעות
+  const dl=document.createElement("datalist");
+  dl.id="supplierList";
+  document.body.appendChild(dl);
+
+  function refreshList(){
+    dl.innerHTML=load().map(n=>'<option value="'+escapeHtml(n)+'">').join("");
+  }
+
+  function remember(name){
+    name=String(name||"").trim();
+    if(!name)return;
+    const list=load();
+    if(list.some(n=>n.toLowerCase()===name.toLowerCase()))return;
+    list.push(name);
+    list.sort((a,b)=>a.localeCompare(b,"he"));
+    save(list);
+    refreshList();
+  }
+
+  // חיבור שדות שם ספק לרשימה
+  function attach(){
+    document.querySelectorAll("[data-supplier-name]").forEach(inp=>{
+      inp.setAttribute("list","supplierList");
+      inp.setAttribute("autocomplete","off");
+    });
+  }
+
+  // זכירת שם כשעוזבים את השדה
+  document.addEventListener("change",function(e){
+    if(e.target&&e.target.hasAttribute&&e.target.hasAttribute("data-supplier-name")){
+      remember(e.target.value);
+    }
+  });
+
+  // זכירה גם בשמירת דוח
+  const origSave=saveReport;
+  saveReport=async function(){
+    document.querySelectorAll("[data-supplier-name]").forEach(i=>remember(i.value));
+    return origSave.apply(this,arguments);
+  };
+
+  // חיבור מחדש אחרי כל בנייה של הטופס
+  const origRender=renderSections;
+  renderSections=function(data){
+    origRender(data);
+    attach();
+  };
+
+  // למקרה שהטופס כבר נבנה
+  refreshList();
+  attach();
+
+  // הוספת ספקים מדוחות קודמים שכבר שמורים
+  (function seedFromReports(){
+    try{
+      (reports||[]).forEach(r=>{
+        const sup=(r.data&&r.data.suppliers)||{};
+        Object.keys(sup).forEach(k=>{
+          (sup[k]||[]).forEach(s=>{if(s&&s.name)remember(s.name)});
+        });
+      });
+    }catch(e){}
+  })();
+})();
+</script>
