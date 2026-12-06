@@ -21,7 +21,8 @@ button.secondary{background:#e5eee8;color:#176b45}
 button.danger{background:#a83232}
 button.whatsapp{background:#25D366;color:white}
 button.download{background:#2866a5;color:white}
-.supplier{display:grid;grid-template-columns:1fr 125px;gap:9px;margin:8px 0}
+.supplier{display:grid;grid-template-columns:1fr 125px 46px;gap:9px;margin:8px 0;align-items:end}
+.supplier .rm{margin:0;padding:12px 0;background:#f3dede;color:#a83232;width:46px}
 .total{display:flex;justify-content:space-between;align-items:center;background:#eaf4ed;padding:12px;border-radius:9px;margin-top:12px;font-weight:bold}
 .total strong{font-size:19px}
 .grand{background:#176b45;color:white;font-size:18px}
@@ -30,7 +31,7 @@ button.download{background:#2866a5;color:white}
 .small{color:#66766c;font-size:13px}
 .report-item{border-bottom:1px solid #e5eae6;padding:12px 0}
 #message{padding:10px;color:#a83232;font-weight:bold}
-@media(max-width:500px){.supplier{grid-template-columns:1fr 105px}}
+@media(max-width:500px){.supplier{grid-template-columns:1fr 100px 42px}.supplier .rm{width:42px}}
 </style>
 </head>
 <body>
@@ -186,7 +187,22 @@ function supplierRowHtml(sectionId,i,name,amount){
     '<div><label>סכום</label>'+
     '<input type="number" min="0" step="0.01" class="supplierAmount" '+
     'data-supplier-amount="'+sectionId+'" data-index="'+i+'" '+
-    'value="'+escapeHtml(amount||"")+'" oninput="calculate()"></div></div>';
+    'value="'+escapeHtml(amount||"")+'" oninput="calculate()"></div>'+
+    '<button type="button" class="rm" title="הסרת שורה" onclick="removeSupplierRow(this)">✕</button></div>';
+}
+
+function removeSupplierRow(btn){
+  const row=btn.closest(".supplier");
+  if(!row)return;
+  const name=row.querySelector("[data-supplier-name]").value.trim();
+  const amount=row.querySelector("[data-supplier-amount]").value.trim();
+  if((name||amount)&&!confirm("להסיר את השורה"+(name?" של "+name:"")+"?"))return;
+  const box=row.parentElement;
+  row.remove();
+  box.querySelectorAll(".supplier").forEach((r,i)=>{
+    r.querySelectorAll("[data-index]").forEach(inp=>inp.setAttribute("data-index",i));
+  });
+  calculate();
 }
 
 function renderSections(data){
@@ -780,6 +796,7 @@ function supplierEntries(){
 }
 
 function renderSummary(){
+  if(sumMode==="compare"){renderCompare();return}
   const {s,e,label}=sumRange();
   const from=ymd(s),to=ymd(e);
   const all=supplierEntries();
@@ -822,6 +839,7 @@ function renderSummary(){
     '<div class="actions">'+
       '<button class="'+(sumMode==="week"?"":"secondary")+'" onclick="sumSet(\'week\')">שבועי</button>'+
       '<button class="'+(sumMode==="month"?"":"secondary")+'" onclick="sumSet(\'month\')">חודשי</button>'+
+      '<button class="secondary" onclick="sumSet(\'compare\')">השוואת חודשים</button>'+
     '</div>'+
     '<div style="display:flex;align-items:center;justify-content:space-between;margin:10px 0">'+
       '<button class="secondary" onclick="sumMove(1)">‹</button>'+
@@ -852,6 +870,106 @@ function renderSummary(){
     ?'ממוצע חודשי = סך כל ההזמנות מהספק חלקי מספר החודשים שבהם הזמנת ממנו (כולל החודש הנוכחי).'
     :'ממוצע להזמנה = סה״כ חלקי מספר הימים שבהם הוזמן מהספק.')+
     ' ספקים מזוהים לפי שם זהה. השבוע מתחיל ביום ראשון.</p>'+
+    '<button class="secondary" onclick="showReport()">חזרה לדוח</button>';
+
+  el("summaryView").innerHTML=html;
+}
+
+
+/* ---------- השוואת חודשים ---------- */
+function monthTotals(prefix){
+  const bySupplier={};
+  const byDept={};
+  settings.forEach(sec=>{byDept[sec.id]={name:sec.name,total:0}});
+
+  (reports||[]).forEach(r=>{
+    if(String(r.report_date).slice(0,7)!==prefix)return;
+    const d=r.data||{};
+    settings.forEach(sec=>{
+      let t=0;
+      sec.fields.forEach(f=>{t+=Number((d.values||{})[sec.id+"_"+f[0]])||0});
+      ((d.suppliers||{})[sec.id]||[]).forEach(x=>{
+        if(!x)return;
+        const a=Number(x.amount)||0;
+        t+=a;
+        const name=String(x.name||"").trim().replace(/\s+/g," ");
+        if(name&&a){
+          const k=name.toLowerCase();
+          const g=bySupplier[k]||(bySupplier[k]={name:name,total:0});
+          g.total+=a;
+        }
+      });
+      byDept[sec.id].total+=t;
+    });
+  });
+  return {bySupplier,byDept};
+}
+
+function diffCells(cur,prev,td){
+  const diff=cur-prev;
+  let pct;
+  if(prev>0)pct=(diff/prev*100);
+  const color=diff>0?"#a83232":(diff<0?"#176b45":"#66766c");
+  const sign=diff>0?"+":"";
+  const pctText=prev>0?(sign+pct.toFixed(0)+"%"):(cur>0?"חדש":"–");
+  return '<td '+td+'><span style="color:'+color+';font-weight:bold">'+sign+money(diff)+'</span></td>'+
+         '<td '+td+'><span style="color:'+color+';font-weight:bold">'+pctText+'</span></td>';
+}
+
+function renderCompare(){
+  const y=sumAnchor.getFullYear(),m=sumAnchor.getMonth();
+  const curKey=y+"-"+String(m+1).padStart(2,"0");
+  const prevDate=new Date(y,m-1,1,12);
+  const prevKey=prevDate.getFullYear()+"-"+String(prevDate.getMonth()+1).padStart(2,"0");
+  const curLabel=sumAnchor.toLocaleDateString("he-IL",{month:"long",year:"numeric"});
+  const prevLabel=prevDate.toLocaleDateString("he-IL",{month:"long",year:"numeric"});
+
+  const cur=monthTotals(curKey);
+  const prev=monthTotals(prevKey);
+
+  const keys=new Set(Object.keys(cur.bySupplier).concat(Object.keys(prev.bySupplier)));
+  const supRows=[...keys].map(k=>{
+    const c=cur.bySupplier[k],p=prev.bySupplier[k];
+    return {name:(c||p).name,cur:c?c.total:0,prev:p?p.total:0};
+  }).sort((a,b)=>Math.abs(b.cur-b.prev)-Math.abs(a.cur-a.prev));
+
+  const deptRows=settings.map(sec=>({
+    name:sec.name,
+    cur:cur.byDept[sec.id].total,
+    prev:prev.byDept[sec.id].total
+  }));
+
+  const th='style="padding:8px;text-align:right;border-bottom:2px solid #176b45;white-space:nowrap"';
+  const td='style="padding:8px;border-bottom:1px solid #e5eae6;white-space:nowrap"';
+  const head='<tr><th '+th+'>שם</th><th '+th+'>'+escapeHtml(curLabel)+'</th><th '+th+'>'+escapeHtml(prevLabel)+'</th><th '+th+'>הפרש</th><th '+th+'>שינוי</th></tr>';
+
+  function table(rows){
+    let h='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:15px">'+head;
+    rows.forEach(r=>{
+      h+='<tr><td '+td+'>'+escapeHtml(r.name)+'</td>'+
+        '<td '+td+'><strong>'+money(r.cur)+'</strong></td>'+
+        '<td '+td+'>'+money(r.prev)+'</td>'+
+        diffCells(r.cur,r.prev,td)+'</tr>';
+    });
+    const tc=rows.reduce((t,r)=>t+r.cur,0),tp=rows.reduce((t,r)=>t+r.prev,0);
+    h+='<tr><td '+td+'><strong>סה״כ</strong></td><td '+td+'><strong>'+money(tc)+'</strong></td><td '+td+'><strong>'+money(tp)+'</strong></td>'+diffCells(tc,tp,td)+'</tr>';
+    return h+'</table></div>';
+  }
+
+  let html='<h2>סיכום ספקים</h2>'+
+    '<div class="actions">'+
+      '<button class="secondary" onclick="sumSet(\'week\')">שבועי</button>'+
+      '<button class="secondary" onclick="sumSet(\'month\')">חודשי</button>'+
+      '<button onclick="sumSet(\'compare\')">השוואת חודשים</button>'+
+    '</div>'+
+    '<div style="display:flex;align-items:center;justify-content:space-between;margin:10px 0">'+
+      '<button class="secondary" onclick="sumMove(1)">‹</button>'+
+      '<strong>'+escapeHtml(curLabel)+' מול '+escapeHtml(prevLabel)+'</strong>'+
+      '<button class="secondary" onclick="sumMove(-1)">›</button>'+
+    '</div>'+
+    '<h3>לפי מחלקה</h3>'+table(deptRows)+
+    '<h3>לפי ספק</h3>'+(supRows.length?table(supRows):'<p class="small">אין נתוני ספקים בשני החודשים.</p>')+
+    '<p class="small">הספקים ממוינים לפי גודל השינוי. אדום = עלייה, ירוק = ירידה. "חדש" = ספק שלא הוזמן ממנו בחודש הקודם. החודש הנוכחי עדיין לא הסתיים, ולכן ההשוואה בו חלקית.</p>'+
     '<button class="secondary" onclick="showReport()">חזרה לדוח</button>';
 
   el("summaryView").innerHTML=html;
