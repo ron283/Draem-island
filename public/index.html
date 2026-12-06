@@ -539,3 +539,201 @@ async function shareWhatsApp(){
   }
 }
 </script>
+<script>
+function reportModel(){
+  const data=collectData();
+  const sections=settings.map(section=>{
+    const items=[];
+    let total=0;
+    section.fields.forEach(f=>{
+      const a=Number(data.values[section.id+"_"+f[0]])||0;
+      total+=a;
+      items.push([f[1],a]);
+    });
+    (data.suppliers[section.id]||[]).forEach(s=>{
+      if(s.name||s.amount){
+        const a=Number(s.amount)||0;
+        total+=a;
+        items.push([s.name||"ספק",a]);
+      }
+    });
+    return {name:section.name,items,total};
+  });
+  const grand=sections.reduce((s,x)=>s+x.total,0);
+  return {date:el("reportDate").value,sections,grand};
+}
+
+function rrect(ctx,x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);
+  ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);
+  ctx.arcTo(x,y,x+w,y,r);
+  ctx.closePath();
+}
+function T(ctx,text,x,y,font,color,align){
+  ctx.font=font;
+  ctx.fillStyle=color;
+  ctx.textAlign=align;
+  ctx.textBaseline="middle";
+  ctx.fillText(text,x,y);
+}
+function hline(ctx,x1,x2,y,color,width){
+  ctx.fillStyle=color;
+  ctx.fillRect(x1,y,x2-x1,width||1);
+}
+function fmtDate(d){
+  try{
+    return new Date(d+"T12:00:00").toLocaleDateString("he-IL",{
+      weekday:"long",day:"numeric",month:"long",year:"numeric"
+    });
+  }catch(e){return d}
+}
+function shownItems(s){return s.items.filter(i=>i[1]!==0)}
+
+const REPORT_V3={};
+
+REPORT_V3.B={
+  bg(ctx,W,H){
+    const g=ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,"#ffffff");
+    g.addColorStop(1,"#fbf7ea");
+    ctx.fillStyle=g;
+    ctx.fillRect(0,0,W,H);
+  },
+  build(m,W){
+    const GOLD="#9c7a22",TXT="#1c1b17",MUTED="#6b6556";
+    const B=[];
+    B.push({h:210,draw(ctx,y){
+      const sg=ctx.createLinearGradient(0,0,W,0);
+      sg.addColorStop(0,"#d9bb6a");
+      sg.addColorStop(0.5,"#9c7a22");
+      sg.addColorStop(1,"#d9bb6a");
+      ctx.fillStyle=sg;
+      ctx.fillRect(0,y,W,12);
+      try{ctx.letterSpacing="7px"}catch(e){}
+      T(ctx,"DREAM ISLAND",W/2,y+66,"bold 44px Arial",GOLD,"center");
+      try{ctx.letterSpacing="0px"}catch(e){}
+      hline(ctx,W/2-60,W/2+60,y+104,GOLD,2);
+      T(ctx,"דוח סוף יום",W/2,y+142,"bold 30px Arial",TXT,"center");
+      T(ctx,fmtDate(m.date),W/2,y+177,"bold 23px Arial",MUTED,"center");
+    }});
+    B.push({h:190,draw(ctx,y){
+      ctx.fillStyle="rgba(156,122,34,0.09)";
+      rrect(ctx,30,y+10,W-60,140,18);
+      ctx.fill();
+      ctx.strokeStyle=GOLD;
+      ctx.lineWidth=2;
+      rrect(ctx,30,y+10,W-60,140,18);
+      ctx.stroke();
+      T(ctx,"סה״כ לאחר התאמה",W/2,y+52,"bold 25px Arial",MUTED,"center");
+      T(ctx,money(m.grand),W/2,y+104,"bold 60px Arial",GOLD,"center");
+    }});
+    const chart=m.sections.map((s,i)=>({s,i})).filter(d=>d.s.total>0);
+    if(chart.length){
+      const PAL=["#9c7a22","#c9a24a","#6b5a2c","#d9bb6a","#b8860b","#8a6d3b"];
+      B.push({h:80,draw(ctx,y){
+        T(ctx,"התפלגות לפי מחלקה",W-44,y+40,"bold 31px Arial",GOLD,"right");
+        hline(ctx,44,W-44,y+66,"rgba(156,122,34,0.6)",3);
+      }});
+      chart.forEach(d=>{
+        B.push({h:78,draw(ctx,y){
+          T(ctx,d.s.name,W-44,y+20,"bold 25px Arial",TXT,"right");
+          const amount=money(d.s.total);
+          T(ctx,amount,44,y+20,"bold 25px Arial",TXT,"left");
+          ctx.font="bold 25px Arial";
+          const aw=ctx.measureText(amount).width;
+          const pct=m.grand>0?Math.round(d.s.total/m.grand*100):0;
+          T(ctx,pct+"%",44+aw+14,y+22,"bold 20px Arial",MUTED,"left");
+          ctx.fillStyle="rgba(156,122,34,0.14)";
+          rrect(ctx,44,y+44,W-88,16,8);
+          ctx.fill();
+          const fw=Math.max(16,(W-88)*d.s.total/m.grand);
+          ctx.fillStyle=PAL[d.i%PAL.length];
+          rrect(ctx,W-44-fw,y+44,fw,16,8);
+          ctx.fill();
+        }});
+      });
+      B.push({h:30,draw(){}});
+      B.push({h:84,draw(ctx,y){
+        T(ctx,"פירוט",W-44,y+40,"bold 31px Arial",GOLD,"right");
+        hline(ctx,44,W-44,y+66,"rgba(156,122,34,0.6)",3);
+      }});
+    }
+    m.sections.forEach(s=>{
+      const items=shownItems(s);
+      if(s.total===0&&items.length===0){
+        B.push({h:62,draw(ctx,y){
+          T(ctx,s.name,W-44,y+28,"bold 24px Arial",MUTED,"right");
+          T(ctx,money(0),44,y+28,"bold 24px Arial",MUTED,"left");
+          hline(ctx,44,W-44,y+52,"rgba(156,122,34,0.18)",1);
+        }});
+        return;
+      }
+      B.push({h:74+items.length*48+22,draw(ctx,y){
+        T(ctx,s.name,W-44,y+30,"bold 33px Arial",GOLD,"right");
+        T(ctx,money(s.total),44,y+30,"bold 31px Arial",GOLD,"left");
+        hline(ctx,44,W-44,y+60,"rgba(156,122,34,0.6)",3);
+        items.forEach((it,i)=>{
+          const ry=y+76+i*48+24;
+          T(ctx,it[0],W-44,ry,"bold 25px Arial",TXT,"right");
+          T(ctx,money(it[1]),44,ry,"bold 25px Arial",TXT,"left");
+        });
+      }});
+    });
+    B.push({h:40,draw(){}});
+    return B;
+  }
+};
+
+async function buildReportImage(styleKey,model){
+  const style=REPORT_V3[styleKey||"B"]||REPORT_V3.B;
+  const m=model||reportModel();
+  const W=800,scale=2;
+  const blocks=style.build(m,W);
+  const H=blocks.reduce((s,b)=>s+b.h,0);
+  const canvas=document.createElement("canvas");
+  canvas.width=W*scale;
+  canvas.height=H*scale;
+  const ctx=canvas.getContext("2d");
+  ctx.scale(scale,scale);
+  ctx.direction="rtl";
+  style.bg(ctx,W,H);
+  let y=0;
+  blocks.forEach(b=>{
+    ctx.save();
+    ctx.direction="rtl";
+    b.draw(ctx,y);
+    ctx.restore();
+    y+=b.h;
+  });
+  return new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
+}
+
+async function shareWhatsApp(){
+  try{
+    const blob=await buildReportImage();
+    const name="DREAM-ISLAND-"+(el("reportDate").value||"report")+".png";
+    const file=new File([blob],name,{type:"image/png"});
+
+    if(navigator.canShare&&navigator.canShare({files:[file]})){
+      await navigator.share({files:[file],title:"DREAM ISLAND"});
+      return;
+    }
+
+    const url=URL.createObjectURL(blob);
+    const link=document.createElement("a");
+    link.href=url;
+    link.download=name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    message("התמונה ירדה למכשיר. אפשר לשלוח אותה ב-WhatsApp מהגלריה");
+  }catch(e){
+    if(e&&e.name==="AbortError")return;
+    message("לא ניתן ליצור תמונה");
+  }
+}
+</script>
