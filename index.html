@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DREAM ISLAND - דוח סוף יום</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f1f5f1;color:#20352a;font-family:Arial,sans-serif}
+header{background:#176b45;color:white;padding:20px;text-align:center}
+header h1{margin:0;font-size:25px;letter-spacing:1px}
+main{max-width:850px;margin:22px auto;padding:0 14px}
+.card{background:white;border-radius:14px;padding:18px;margin-bottom:16px;box-shadow:0 2px 9px #0000000d}
+h2{font-size:20px;margin:0 0 14px;color:#176b45}
+h3{font-size:17px;margin:15px 0 9px}
+label{display:block;font-weight:bold;margin:10px 0 5px}
+input{width:100%;padding:12px;border:1px solid #cbd5ce;border-radius:8px;font-size:16px}
+button{border:0;border-radius:9px;padding:12px 17px;background:#176b45;color:white;font-size:15px;font-weight:bold;cursor:pointer;margin:5px 3px}
+button.secondary{background:#e5eee8;color:#176b45}
+button.danger{background:#a83232}
+button.whatsapp{background:#25D366;color:white}
+button.download{background:#2866a5;color:white}
+.supplier{display:grid;grid-template-columns:1fr 125px;gap:9px;margin:8px 0}
+.total{display:flex;justify-content:space-between;align-items:center;background:#eaf4ed;padding:12px;border-radius:9px;margin-top:12px;font-weight:bold}
+.total strong{font-size:19px}
+.grand{background:#176b45;color:white;font-size:18px}
+.actions{display:flex;flex-wrap:wrap;gap:5px}
+.hidden{display:none}
+.small{color:#66766c;font-size:13px}
+.report-item{border-bottom:1px solid #e5eae6;padding:12px 0}
+#message{padding:10px;color:#a83232;font-weight:bold}
+@media(max-width:500px){.supplier{grid-template-columns:1fr 105px}}
+</style>
+</head>
+<body>
+<header><h1>DREAM ISLAND</h1></header>
+<main>
+<div id="message"></div>
+
+<div id="app">
+<div class="card actions">
+<button onclick="newReport()">דוח חדש</button>
+<button class="secondary" onclick="showReports()">דוחות קודמים</button>
+<button class="secondary" onclick="showSettings()">הגדרות</button>
+</div>
+
+<section id="reportView">
+<div class="card">
+<h2>דוח סוף יום</h2>
+<label>תאריך הדוח</label>
+<input id="reportDate" type="date">
+<div id="sections"></div>
+<div class="total grand">
+<span>סה״כ לאחר התאמה</span>
+<strong id="grandTotal">₪0.00</strong>
+</div>
+<button onclick="saveReport()">שמירת דוח</button>
+<button class="download" onclick="downloadReport()">הורדת דוח</button>
+<button class="whatsapp" onclick="shareWhatsApp()">שיתוף ב־WhatsApp</button>
+<button class="secondary" onclick="newReport()">ניקוי דוח</button>
+</div>
+</section>
+
+<section id="historyView" class="card hidden">
+<h2>דוחות קודמים</h2>
+<div id="history"></div>
+<button class="secondary" onclick="showReport()">חזרה לדוח</button>
+</section>
+
+<section id="settingsView" class="card hidden">
+<h2>הגדרות מערכת</h2>
+<p class="small">אפשר לשנות שמות מחלקות, שמות שדות ומספר שורות ספקים.</p>
+<div id="settingsFields"></div>
+<button onclick="saveSettings()">שמירת הגדרות</button>
+<button class="secondary" onclick="showReport()">חזרה לדוח</button>
+</section>
+</div>
+</main>
+
+<script>
+let settings=[];
+let currentId=null;
+let reports=[];
+
+function el(id){return document.getElementById(id)}
+function message(text){el("message").textContent=text}
+function money(value){
+  return "₪"+(Number(value)||0).toLocaleString("he-IL",{
+    minimumFractionDigits:2,
+    maximumFractionDigits:2
+  });
+}
+function escapeHtml(value){
+  return String(value??"").replace(/[&<>"']/g,c=>({
+    "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+  }[c]));
+}
+
+function getPw(){
+  try{return localStorage.getItem("pw")||""}catch(e){return ""}
+}
+function setPw(v){
+  try{localStorage.setItem("pw",v)}catch(e){}
+}
+
+async function api(url,method="GET",body,retry=true){
+  const headers={};
+  if(body)headers["Content-Type"]="application/json";
+  const pw=getPw();
+  if(pw)headers["x-app-password"]=pw;
+
+  const response=await fetch(url,{
+    method,
+    headers,
+    body:body?JSON.stringify(body):undefined
+  });
+
+  if(response.status===401&&retry){
+    const p=prompt("הכנס סיסמה");
+    if(p===null)throw new Error("נדרשת סיסמה");
+    setPw(p);
+    return api(url,method,body,false);
+  }
+
+  let data={};
+  try{data=await response.json()}catch(e){}
+  if(!response.ok)throw new Error(data.error||"אירעה שגיאה");
+  return data;
+}
+
+async function start(){
+  try{
+    const data=await api("/api/data");
+    settings=data.settings;
+    reports=data.reports;
+    newReport();
+  }catch(e){
+    message("שגיאה בטעינת המערכת: "+e.message);
+  }
+}
+
+function showReport(){
+  el("reportView").classList.remove("hidden");
+  el("historyView").classList.add("hidden");
+  el("settingsView").classList.add("hidden");
+}
+function showReports(){
+  el("reportView").classList.add("hidden");
+  el("historyView").classList.remove("hidden");
+  el("settingsView").classList.add("hidden");
+  renderHistory();
+}
+function showSettings(){
+  el("reportView").classList.add("hidden");
+  el("historyView").classList.add("hidden");
+  el("settingsView").classList.remove("hidden");
+  renderSettings();
+}
+
+function newReport(){
+  currentId=null;
+  el("reportDate").value=new Date().toLocaleDateString("en-CA");
+  renderSections({});
+  showReport();
+  message("");
+}
+
+function renderSections(data){
+  let html="";
+  settings.forEach(section=>{
+    html+='<div class="card"><h2>'+escapeHtml(section.name)+'</h2>';
+
+    section.fields.forEach(field=>{
+      const value=(data.values||{})[section.id+"_"+field[0]]||"";
+      html+='<label>'+escapeHtml(field[1])+'</label>'+
+        '<input type="number" min="0" step="0.01" class="amount" '+
+        'data-section="'+section.id+'" data-field="'+field[0]+'" '+
+        'value="'+escapeHtml(value)+'" oninput="calculate()">';
+    });
+
+    html+='<h3>פירוט ספקים</h3>';
+
+    for(let i=0;i<section.suppliers;i++){
+      const saved=((data.suppliers||{})[section.id]||[])[i]||{};
+      html+='<div class="supplier"><div><label>שם ספק</label>'+
+        '<input data-supplier-name="'+section.id+'" data-index="'+i+'" '+
+        'value="'+escapeHtml(saved.name||"")+'" placeholder="שם ספק"></div>'+
+        '<div><label>סכום</label>'+
+        '<input type="number" min="0" step="0.01" class="supplierAmount" '+
+        'data-supplier-amount="'+section.id+'" data-index="'+i+'" '+
+        'value="'+escapeHtml(saved.amount||"")+'" oninput="calculate()"></div></div>';
+    }
+
+    html+='<div class="total"><span>סה״כ '+escapeHtml(section.name)+
+      '</span><strong id="total_'+section.id+'">₪0.00</strong></div></div>';
+  });
+
+  el("sections").innerHTML=html;
+  calculate();
+}
+
+function collectData(){
+  const values={};
+  document.querySelectorAll(".amount").forEach(input=>{
+    values[input.dataset.section+"_"+input.dataset.field]=Number(input.value)||0;
+  });
+
+  const suppliers={};
+  settings.forEach(section=>{
+    suppliers[section.id]=[];
+    document.querySelectorAll('[data-supplier-name="'+section.id+'"]').forEach(input=>{
+      const i=Number(input.dataset.index);
+      const amount=document.querySelector(
+        '[data-supplier-amount="'+section.id+'"][data-index="'+i+'"]'
+      );
+      suppliers[section.id][i]={
+        name:input.value,
+        amount:Number(amount.value)||0
+      };
+    });
+  });
+
+  return {values,suppliers};
+}
+
+function calculate(){
+  const data=collectData();
+  let grand=0;
+
+  settings.forEach(section=>{
+    let total=0;
+    section.fields.forEach(field=>{
+      total+=Number(data.values[section.id+"_"+field[0]])||0;
+    });
+    (data.suppliers[section.id]||[]).forEach(s=>{
+      total+=Number(s.amount)||0;
+    });
+    grand+=total;
+
+    const target=el("total_"+section.id);
+    if(target)target.textContent=money(total);
+  });
+
+  el("grandTotal").textContent=money(grand);
+}
+
+function buildReportText(){
+  const data=collectData();
+  const lines=[
+    "DREAM ISLAND",
+    "דוח סוף יום",
+    "תאריך: "+el("reportDate").value,
+    ""
+  ];
+  let grand=0;
+
+  settings.forEach(section=>{
+    lines.push(section.name);
+    let total=0;
+
+    section.fields.forEach(field=>{
+      const amount=Number(data.values[section.id+"_"+field[0]])||0;
+      total+=amount;
+      lines.push(field[1]+": "+money(amount));
+    });
+
+    (data.suppliers[section.id]||[]).forEach(supplier=>{
+      if(supplier.name||supplier.amount){
+        const amount=Number(supplier.amount)||0;
+        total+=amount;
+        lines.push((supplier.name||"ספק")+": "+money(amount));
+      }
+    });
+
+    grand+=total;
+    lines.push("סה״כ "+section.name+": "+money(total));
+    lines.push("");
+  });
+
+  lines.push("סה״כ לאחר התאמה: "+money(grand));
+  return lines.join("\n");
+}
+
+function downloadReport(){
+  try{
+    const content="﻿"+buildReportText();
+    const blob=new Blob([content],{type:"text/plain;charset=utf-8"});
+    const url=URL.createObjectURL(blob);
+    const link=document.createElement("a");
+    link.href=url;
+    link.download="DREAM-ISLAND-"+(el("reportDate").value||"report")+".txt";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    message("הדוח הורד למכשיר");
+  }catch(e){
+    message("לא ניתן להוריד את הדוח");
+  }
+}
+
+function shareWhatsApp(){
+  try{
+    const url="https://wa.me/?text="+encodeURIComponent(buildReportText());
+    window.location.href=url;
+  }catch(e){
+    message("לא ניתן לפתוח את WhatsApp");
+  }
+}
+
+async function saveReport(){
+  try{
+    const result=await api("/api/reports","POST",{
+      id:currentId,
+      date:el("reportDate").value,
+      data:collectData()
+    });
+    currentId=result.id;
+    message("הדוח נשמר בהצלחה");
+    reports=(await api("/api/reports")).reports;
+  }catch(e){
+    message(e.message);
+  }
+}
+
+function renderHistory(){
+  if(!reports.length){
+    el("history").innerHTML="אין עדיין דוחות שמורים";
+    return;
+  }
+
+  el("history").innerHTML=reports.map(r=>
+    '<div class="report-item"><strong>'+escapeHtml(r.report_date)+'</strong> '+
+    '<span class="small">'+escapeHtml(new Date(r.created_at).toLocaleTimeString("he-IL",{hour:"2-digit",minute:"2-digit"}))+'</span> '+
+    '<button onclick="editReport(\''+r.id+'\')">פתיחה ועריכה</button>'+
+    '<button class="danger" onclick="deleteReport(\''+r.id+'\')">מחיקה</button></div>'
+  ).join("");
+}
+
+async function editReport(id){
+  try{
+    reports=(await api("/api/reports")).reports;
+    const report=reports.find(r=>r.id===id);
+    if(!report)return;
+    currentId=report.id;
+    el("reportDate").value=report.report_date;
+    renderSections(report.data);
+    showReport();
+  }catch(e){
+    message(e.message);
+  }
+}
+
+async function deleteReport(id){
+  if(!confirm("למחוק את הדוח?"))return;
+  try{
+    await api("/api/reports?id="+encodeURIComponent(id),"DELETE");
+    reports=(await api("/api/reports")).reports;
+    renderHistory();
+    message("הדוח נמחק");
+  }catch(e){
+    message(e.message);
+  }
+}
+
+function renderSettings(){
+  let html="";
+  settings.forEach((section,index)=>{
+    html+='<div class="card"><h3>מחלקה</h3>'+
+      '<label>שם המחלקה</label>'+
+      '<input data-setting-name="'+index+'" value="'+escapeHtml(section.name)+'">';
+
+    section.fields.forEach((field,i)=>{
+      html+='<label>שם שדה '+(i+1)+'</label>'+
+        '<input data-setting-field="'+index+'" data-field-index="'+i+'" value="'+escapeHtml(field[1])+'">';
+    });
+
+    html+='<label>מספר שורות ספקים</label>'+
+      '<input type="number" min="0" max="30" data-setting-suppliers="'+index+'" value="'+section.suppliers+'"></div>';
+  });
+
+  el("settingsFields").innerHTML=html;
+}
+
+async function saveSettings(){
+  const oldData=collectData();
+  const backup=JSON.parse(JSON.stringify(settings));
+
+  settings.forEach((section,index)=>{
+    section.name=document.querySelector('[data-setting-name="'+index+'"]').value;
+    section.fields.forEach((field,i)=>{
+      field[1]=document.querySelector(
+        '[data-setting-field="'+index+'"][data-field-index="'+i+'"]'
+      ).value;
+    });
+    section.suppliers=Math.max(0,Math.min(30,
+      Number(document.querySelector('[data-setting-suppliers="'+index+'"]').value)||0
+    ));
+  });
+
+  try{
+    await api("/api/settings","POST",settings);
+    renderSections(oldData);
+    message("ההגדרות נשמרו");
+  }catch(e){
+    settings=backup;
+    message(e.message);
+  }
+}
+
+start();
+</script>
+</body>
+</html>
