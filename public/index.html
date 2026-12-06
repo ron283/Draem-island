@@ -909,3 +909,23 @@ async function shareWhatsApp(){
   }
 }
 </script>
+<script>
+(function(){
+  const NEW_LABEL="סה״כ כלל האתר";
+  const OLD_LABEL="סה״כ לאחר התאמה";
+
+  const origT=T;
+  T=function(ctx,text,...rest){
+    return origT(ctx,text===OLD_LABEL?NEW_LABEL:text,...rest);
+  };
+
+  const origText=buildReportText;
+  buildReportText=function(){
+    return origText().split(OLD_LABEL).join(NEW_LABEL);
+  };
+
+  document.querySelectorAll(".grand span").forEach(function(span){
+    if(span.textContent.trim()===OLD_LABEL)span.textContent=NEW_LABEL;
+  });
+})();
+</script>
