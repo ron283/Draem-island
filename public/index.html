@@ -1367,3 +1367,24 @@ async function shareWhatsApp(){
   };
 })();
 </script>
+<script>
+(function(){
+  // כמה שורות נוספו ידנית לכל מחלקה (בנוסף למה שמוגדר בהגדרות)
+  let extra={};
+
+  function supplierRow(sectionId,i,name,amount){
+    const d=document.createElement("div");
+    d.className="supplier";
+    d.innerHTML=
+      '<div><label>שם ספק</label>'+
+      '<input data-supplier-name="'+sectionId+'" data-index="'+i+'" placeholder="שם ספק" '+
+      'list="supplierList" autocomplete="off" value="'+escapeHtml(name||"")+'"></div>'+
+      '<div><label>סכום</label>'+
+      '<input type="number" min="0" step="0.01" class="supplierAmount" '+
+      'data-supplier-amount="'+sectionId+'" data-index="'+i+'" '+
+      'value="'+escapeHtml(amount||"")+'" oninput="calculate()"></div>';
+    return d;
+  }
+
+  function nextIndex(sectionId){
+    const names=document.querySelectorAll('[dat
