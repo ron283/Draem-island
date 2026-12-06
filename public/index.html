@@ -1006,3 +1006,140 @@ async function shareWhatsApp(){
   })();
 })();
 </script>
+<script>
+(function(){
+  const GOLD="#9c7a22",MUTED="#6b6556",TXT="#1c1b17";
+  const NFONT="bold 24px Arial",LH=36;
+  const meas=document.createElement("canvas").getContext("2d");
+
+  function wrap(text,font,maxW){
+    meas.font=font;
+    const lines=[];
+    String(text).split("\n").forEach(par=>{
+      let cur="";
+      par.split(/\s+/).filter(Boolean).forEach(w=>{
+        const t=cur?cur+" "+w:w;
+        if(meas.measureText(t).width>maxW&&cur){lines.push(cur);cur=w}
+        else cur=t;
+      });
+      if(cur)lines.push(cur);
+    });
+    return lines;
+  }
+
+  // 1. טופס: תיבת הערות מתחת לכל מחלקה, מעל שורת הסה"כ
+  const origRender=renderSections;
+  renderSections=function(data){
+    origRender(data);
+    const saved=(data&&data.sectionNotes)||{};
+    settings.forEach(section=>{
+      const totalEl=el("total_"+section.id);
+      if(!totalEl)return;
+      const box=totalEl.parentElement;
+      const d=document.createElement("div");
+      d.innerHTML='<label>הערות</label>'+
+        '<textarea class="sectionNote" data-note-section="'+section.id+'" rows="2" '+
+        'placeholder="הקלד הערה..." style="width:100%;padding:12px;border:1px solid #cbd5ce;border-radius:8px;font-size:16px;font-family:inherit;resize:vertical"></textarea>';
+      d.querySelector("textarea").value=saved[section.id]||"";
+      box.parentNode.insertBefore(d,box);
+    });
+  };
+
+  // 2. שמירה/טעינה: ההערות נשמרות עם הדוח
+  const origCollect=collectData;
+  collectData=function(){
+    const r=origCollect();
+    const notes={};
+    document.querySelectorAll(".sectionNote").forEach(i=>{notes[i.dataset.noteSection]=i.value});
+    r.sectionNotes=notes;
+    return r;
+  };
+
+  // 3. דוח טקסט: הערות לפני סה"כ המחלקה, רק אם נכתבה הערה
+  const origText=buildReportText;
+  buildReportText=function(){
+    const notes=collectData().sectionNotes||{};
+    let text=origText();
+    settings.forEach(section=>{
+      const n=String(notes[section.id]||"").trim();
+      if(!n)return;
+      const marker="\nסה״כ "+section.name+": ";
+      const idx=text.indexOf(marker);
+      if(idx>-1)text=text.slice(0,idx)+"\nהערות: "+n+text.slice(idx);
+    });
+    return text;
+  };
+
+  // 4. תמונת WhatsApp: בנייה מחדש עם הערות מתחת לפריטים של כל מחלקה
+  const origModel=reportModel;
+  reportModel=function(){
+    const m=origModel();
+    const notes=collectData().sectionNotes||{};
+    m.sections.forEach((s,i)=>{s.sectionNote=String(notes[settings[i].id]||"").trim()});
+    return m;
+  };
+
+  REPORT_V5.B.build=function(m,W){
+    const B=[];
+    B.push({h:210,draw(ctx,y){
+      const sg=ctx.createLinearGradient(0,0,W,0);
+      sg.addColorStop(0,"#d9bb6a");sg.addColorStop(0.5,"#9c7a22");sg.addColorStop(1,"#d9bb6a");
+      ctx.fillStyle=sg;ctx.fillRect(0,y,W,12);
+      try{ctx.letterSpacing="7px"}catch(e){}
+      T(ctx,"DREAM ISLAND",W/2,y+66,"bold 44px Arial",GOLD,"center");
+      try{ctx.letterSpacing="0px"}catch(e){}
+      hline(ctx,W/2-60,W/2+60,y+104,GOLD,2);
+      T(ctx,"דוח סוף יום",W/2,y+142,"bold 30px Arial",TXT,"center");
+      T(ctx,fmtDate(m.date),W/2,y+177,"bold 23px Arial",MUTED,"center");
+    }});
+
+    m.sections.forEach(s=>{
+      const items=shownItems(s);
+      const note=s.sectionNote||"";
+      if(s.total===0&&items.length===0&&!note){
+        B.push({h:62,draw(ctx,y){
+          T(ctx,s.name,W-44,y+28,"bold 24px Arial",MUTED,"right");
+          T(ctx,money(0),44,y+28,"bold 24px Arial",MUTED,"left");
+          hline(ctx,44,W-44,y+52,"rgba(156,122,34,0.18)",1);
+        }});
+        return;
+      }
+      const lines=note?wrap(note,NFONT,W-88-24):[];
+      const noteH=lines.length?lines.length*LH+34:0;
+      B.push({h:76+items.length*48+noteH+6+56+30,draw(ctx,y){
+        T(ctx,s.name,W-44,y+30,"bold 33px Arial",GOLD,"right");
+        hline(ctx,44,W-44,y+60,"rgba(156,122,34,0.6)",3);
+        items.forEach((it,i)=>{
+          const ry=y+76+i*48+24;
+          T(ctx,it[0],W-44,ry,"bold 25px Arial",TXT,"right");
+          T(ctx,money(it[1]),44,ry,"bold 25px Arial",TXT,"left");
+        });
+        let ny=y+76+items.length*48;
+        if(lines.length){
+          ctx.fillStyle="rgba(156,122,34,0.07)";
+          rrect(ctx,44,ny+6,W-88,noteH-8,10);ctx.fill();
+          ctx.fillStyle=GOLD;ctx.fillRect(W-48,ny+6,4,noteH-8);
+          T(ctx,"הערות",W-64,ny+26,"bold 20px Arial",GOLD,"right");
+          lines.forEach((l,k)=>T(ctx,l,W-64,ny+54+k*LH,NFONT,TXT,"right"));
+        }
+        const ty=ny+noteH+6;
+        ctx.fillStyle="rgba(156,122,34,0.12)";
+        rrect(ctx,30,ty,W-60,56,12);ctx.fill();
+        T(ctx,"סה״כ "+s.name,W-50,ty+29,"bold 27px Arial",GOLD,"right");
+        T(ctx,money(s.total),50,ty+29,"bold 30px Arial",GOLD,"left");
+      }});
+    });
+
+    B.push({h:190,draw(ctx,y){
+      ctx.fillStyle="rgba(156,122,34,0.09)";
+      rrect(ctx,30,y+10,W-60,140,18);ctx.fill();
+      ctx.strokeStyle=GOLD;ctx.lineWidth=2;
+      rrect(ctx,30,y+10,W-60,140,18);ctx.stroke();
+      T(ctx,"סה״כ כלל האתר",W/2,y+52,"bold 25px Arial",MUTED,"center");
+      T(ctx,money(m.grand),W/2,y+104,"bold 60px Arial",GOLD,"center");
+    }});
+    B.push({h:30,draw(){}});
+    return B;
+  };
+})();
+</script>
