@@ -1388,3 +1388,79 @@ async function shareWhatsApp(){
 
   function nextIndex(sectionId){
     const names=document.querySelectorAll('[dat
+<script>
+(function(){
+  // כמה שורות נוספו ידנית לכל מחלקה (בנוסף למה שמוגדר בהגדרות)
+  let extra={};
+
+  function supplierRow(sectionId,i,name,amount){
+    const d=document.createElement("div");
+    d.className="supplier";
+    d.innerHTML=
+      '<div><label>שם ספק</label>'+
+      '<input data-supplier-name="'+sectionId+'" data-index="'+i+'" placeholder="שם ספק" '+
+      'list="supplierList" autocomplete="off" value="'+escapeHtml(name||"")+'"></div>'+
+      '<div><label>סכום</label>'+
+      '<input type="number" min="0" step="0.01" class="supplierAmount" '+
+      'data-supplier-amount="'+sectionId+'" data-index="'+i+'" '+
+      'value="'+escapeHtml(amount||"")+'" oninput="calculate()"></div>';
+    return d;
+  }
+
+  function nextIndex(sectionId){
+    const names=document.querySelectorAll('[data-supplier-name="'+sectionId+'"]');
+    return names.length;
+  }
+
+  function addRow(sectionId,name,amount){
+    const totalEl=el("total_"+sectionId);
+    if(!totalEl)return null;
+    const box=totalEl.parentElement;
+    const row=supplierRow(sectionId,nextIndex(sectionId),name,amount);
+    box.parentNode.insertBefore(row,box);
+    return row;
+  }
+
+  function addButtons(){
+    settings.forEach(section=>{
+      const totalEl=el("total_"+section.id);
+      if(!totalEl)return;
+      const box=totalEl.parentElement;
+      if(box.parentNode.querySelector('[data-add-supplier="'+section.id+'"]'))return;
+      const b=document.createElement("button");
+      b.type="button";
+      b.className="secondary";
+      b.textContent="+ ספק";
+      b.setAttribute("data-add-supplier",section.id);
+      b.onclick=function(){
+        const row=addRow(section.id);
+        if(row){
+          const inp=row.querySelector("input");
+          if(inp)inp.focus();
+        }
+      };
+      box.parentNode.insertBefore(b,box);
+    });
+  }
+
+  // אחרי כל בנייה של הטופס: משחזרים שורות ידניות שנשמרו בדוח, ומוסיפים כפתורים
+  const origRender=renderSections;
+  renderSections=function(data){
+    origRender(data);
+    const saved=(data&&data.suppliers)||{};
+    settings.forEach(section=>{
+      const list=saved[section.id]||[];
+      // שורות מעבר למה שהוגדר בהגדרות
+      for(let i=section.suppliers;i<list.length;i++){
+        const s=list[i]||{};
+        addRow(section.id,s.name,s.amount);
+      }
+    });
+    addButtons();
+    calculate();
+  };
+
+  // בניית הטופס מחדש אחרי שינוי הגדרות משמרת את מה שהוקלד, כולל שורות שנוספו
+  addButtons();
+})();
+</script>
