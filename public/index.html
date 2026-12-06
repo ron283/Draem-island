@@ -1321,3 +1321,49 @@ async function shareWhatsApp(){
   });
 })();
 </script>
+<script>
+(function(){
+  function ask(date){
+    return new Promise(resolve=>{
+      const wrap=document.createElement("div");
+      wrap.style.cssText="position:fixed;inset:0;background:#0007;z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px";
+      wrap.innerHTML=
+        '<div style="background:#fff;border-radius:14px;padding:20px;max-width:340px;width:100%;text-align:center;direction:rtl">'+
+        '<h3 style="margin:0 0 8px;color:#176b45">כבר קיים דוח לתאריך הזה</h3>'+
+        '<p style="margin:0 0 14px;color:#444">'+escapeHtml(date)+'<br>מה לעשות?</p>'+
+        '<button data-a="update" style="width:100%;margin:4px 0">עדכון הדוח הקיים</button>'+
+        '<button data-a="new" class="secondary" style="width:100%;margin:4px 0">שמירה כדוח נוסף</button>'+
+        '<button data-a="cancel" class="danger" style="width:100%;margin:4px 0">ביטול</button>'+
+        '</div>';
+      wrap.addEventListener("click",e=>{
+        const a=e.target.getAttribute&&e.target.getAttribute("data-a");
+        if(!a)return;
+        wrap.remove();
+        resolve(a);
+      });
+      document.body.appendChild(wrap);
+    });
+  }
+
+  const origSave=saveReport;
+  saveReport=async function(){
+    // דוח שכבר נפתח לעריכה: מעדכן אותו ישירות, בלי שאלה
+    if(currentId!==null)return origSave.apply(this,arguments);
+
+    try{
+      reports=(await api("/api/reports")).reports;
+    }catch(e){
+      return origSave.apply(this,arguments);
+    }
+
+    const date=el("reportDate").value;
+    const existing=reports.find(r=>r.report_date===date);
+    if(!existing)return origSave.apply(this,arguments);
+
+    const choice=await ask(date);
+    if(choice==="cancel")return;
+    if(choice==="update")currentId=existing.id;
+    return origSave.apply(this,arguments);
+  };
+})();
+</script>
