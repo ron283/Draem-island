@@ -14,7 +14,8 @@ main{max-width:850px;margin:22px auto;padding:0 14px}
 h2{font-size:20px;margin:0 0 14px;color:#176b45}
 h3{font-size:17px;margin:15px 0 9px}
 label{display:block;font-weight:bold;margin:10px 0 5px}
-input{width:100%;padding:12px;border:1px solid #cbd5ce;border-radius:8px;font-size:16px}
+input,textarea{width:100%;padding:12px;border:1px solid #cbd5ce;border-radius:8px;font-size:16px;font-family:inherit}
+textarea{resize:vertical}
 button{border:0;border-radius:9px;padding:12px 17px;background:#176b45;color:white;font-size:15px;font-weight:bold;cursor:pointer;margin:5px 3px}
 button.secondary{background:#e5eee8;color:#176b45}
 button.danger{background:#a83232}
@@ -42,6 +43,7 @@ button.download{background:#2866a5;color:white}
 <button onclick="newReport()">דוח חדש</button>
 <button class="secondary" onclick="showReports()">דוחות קודמים</button>
 <button class="secondary" onclick="showSettings()">הגדרות</button>
+<button class="secondary" onclick="showSummary()">סיכום ספקים</button>
 </div>
 
 <section id="reportView">
@@ -51,7 +53,7 @@ button.download{background:#2866a5;color:white}
 <input id="reportDate" type="date">
 <div id="sections"></div>
 <div class="total grand">
-<span>סה״כ לאחר התאמה</span>
+<span>סה״כ כלל האתר</span>
 <strong id="grandTotal">₪0.00</strong>
 </div>
 <button onclick="saveReport()">שמירת דוח</button>
@@ -74,8 +76,12 @@ button.download{background:#2866a5;color:white}
 <button onclick="saveSettings()">שמירת הגדרות</button>
 <button class="secondary" onclick="showReport()">חזרה לדוח</button>
 </section>
+
+<section id="summaryView" class="card hidden"></section>
 </div>
 </main>
+
+<datalist id="supplierList"></datalist>
 
 <script>
 let settings=[];
@@ -96,6 +102,7 @@ function escapeHtml(value){
   }[c]));
 }
 
+/* ---------- סיסמה ושרת ---------- */
 function getPw(){
   try{return localStorage.getItem("pw")||""}catch(e){return ""}
 }
@@ -133,26 +140,31 @@ async function start(){
     const data=await api("/api/data");
     settings=data.settings;
     reports=data.reports;
+    seedSuppliers();
     newReport();
   }catch(e){
     message("שגיאה בטעינת המערכת: "+e.message);
   }
 }
 
-function showReport(){
-  el("reportView").classList.remove("hidden");
+/* ---------- מעבר בין מסכים ---------- */
+function hideAll(){
+  el("reportView").classList.add("hidden");
   el("historyView").classList.add("hidden");
   el("settingsView").classList.add("hidden");
+  el("summaryView").classList.add("hidden");
+}
+function showReport(){
+  hideAll();
+  el("reportView").classList.remove("hidden");
 }
 function showReports(){
-  el("reportView").classList.add("hidden");
+  hideAll();
   el("historyView").classList.remove("hidden");
-  el("settingsView").classList.add("hidden");
   renderHistory();
 }
 function showSettings(){
-  el("reportView").classList.add("hidden");
-  el("historyView").classList.add("hidden");
+  hideAll();
   el("settingsView").classList.remove("hidden");
   renderSettings();
 }
@@ -165,8 +177,23 @@ function newReport(){
   message("");
 }
 
+/* ---------- בניית הטופס ---------- */
+function supplierRowHtml(sectionId,i,name,amount){
+  return '<div class="supplier"><div><label>שם ספק</label>'+
+    '<input data-supplier-name="'+sectionId+'" data-index="'+i+'" '+
+    'list="supplierList" autocomplete="off" '+
+    'value="'+escapeHtml(name||"")+'" placeholder="שם ספק"></div>'+
+    '<div><label>סכום</label>'+
+    '<input type="number" min="0" step="0.01" class="supplierAmount" '+
+    'data-supplier-amount="'+sectionId+'" data-index="'+i+'" '+
+    'value="'+escapeHtml(amount||"")+'" oninput="calculate()"></div></div>';
+}
+
 function renderSections(data){
+  data=data||{};
+  const savedNotes=data.sectionNotes||{};
   let html="";
+
   settings.forEach(section=>{
     html+='<div class="card"><h2>'+escapeHtml(section.name)+'</h2>';
 
@@ -180,16 +207,20 @@ function renderSections(data){
 
     html+='<h3>פירוט ספקים</h3>';
 
-    for(let i=0;i<section.suppliers;i++){
-      const saved=((data.suppliers||{})[section.id]||[])[i]||{};
-      html+='<div class="supplier"><div><label>שם ספק</label>'+
-        '<input data-supplier-name="'+section.id+'" data-index="'+i+'" '+
-        'value="'+escapeHtml(saved.name||"")+'" placeholder="שם ספק"></div>'+
-        '<div><label>סכום</label>'+
-        '<input type="number" min="0" step="0.01" class="supplierAmount" '+
-        'data-supplier-amount="'+section.id+'" data-index="'+i+'" '+
-        'value="'+escapeHtml(saved.amount||"")+'" oninput="calculate()"></div></div>';
+    const savedList=((data.suppliers||{})[section.id])||[];
+    const rows=Math.max(section.suppliers,savedList.length);
+    html+='<div id="rows_'+section.id+'">';
+    for(let i=0;i<rows;i++){
+      const saved=savedList[i]||{};
+      html+=supplierRowHtml(section.id,i,saved.name,saved.amount);
     }
+    html+='</div>';
+
+    html+='<button type="button" class="secondary" onclick="addSupplierRow(\''+section.id+'\')">+ ספק</button>';
+
+    html+='<label>הערות</label>'+
+      '<textarea class="sectionNote" data-note-section="'+section.id+'" rows="2" placeholder="הקלד הערה...">'+
+      escapeHtml(savedNotes[section.id]||"")+'</textarea>';
 
     html+='<div class="total"><span>סה״כ '+escapeHtml(section.name)+
       '</span><strong id="total_'+section.id+'">₪0.00</strong></div></div>';
@@ -199,6 +230,19 @@ function renderSections(data){
   calculate();
 }
 
+function addSupplierRow(sectionId){
+  const box=el("rows_"+sectionId);
+  if(!box)return;
+  const i=box.querySelectorAll("[data-supplier-name]").length;
+  const tmp=document.createElement("div");
+  tmp.innerHTML=supplierRowHtml(sectionId,i,"","");
+  const row=tmp.firstChild;
+  box.appendChild(row);
+  const inp=row.querySelector("input");
+  if(inp)inp.focus();
+}
+
+/* ---------- איסוף וחישוב ---------- */
 function collectData(){
   const values={};
   document.querySelectorAll(".amount").forEach(input=>{
@@ -220,7 +264,12 @@ function collectData(){
     });
   });
 
-  return {values,suppliers};
+  const sectionNotes={};
+  document.querySelectorAll(".sectionNote").forEach(t=>{
+    sectionNotes[t.dataset.noteSection]=t.value;
+  });
+
+  return {values,suppliers,sectionNotes};
 }
 
 function calculate(){
@@ -233,7 +282,7 @@ function calculate(){
       total+=Number(data.values[section.id+"_"+field[0]])||0;
     });
     (data.suppliers[section.id]||[]).forEach(s=>{
-      total+=Number(s.amount)||0;
+      total+=Number((s||{}).amount)||0;
     });
     grand+=total;
 
@@ -244,6 +293,7 @@ function calculate(){
   el("grandTotal").textContent=money(grand);
 }
 
+/* ---------- דוח טקסט ---------- */
 function buildReportText(){
   const data=collectData();
   const lines=[
@@ -265,25 +315,28 @@ function buildReportText(){
     });
 
     (data.suppliers[section.id]||[]).forEach(supplier=>{
-      if(supplier.name||supplier.amount){
+      if(supplier&&(supplier.name||supplier.amount)){
         const amount=Number(supplier.amount)||0;
         total+=amount;
         lines.push((supplier.name||"ספק")+": "+money(amount));
       }
     });
 
+    const note=String(data.sectionNotes[section.id]||"").trim();
+    if(note)lines.push("הערות: "+note);
+
     grand+=total;
     lines.push("סה״כ "+section.name+": "+money(total));
     lines.push("");
   });
 
-  lines.push("סה״כ לאחר התאמה: "+money(grand));
+  lines.push("סה״כ כלל האתר: "+money(grand));
   return lines.join("\n");
 }
 
 function downloadReport(){
   try{
-    const content="﻿"+buildReportText();
+    const content="\uFEFF"+buildReportText();
     const blob=new Blob([content],{type:"text/plain;charset=utf-8"});
     const url=URL.createObjectURL(blob);
     const link=document.createElement("a");
@@ -299,17 +352,290 @@ function downloadReport(){
   }
 }
 
-function shareWhatsApp(){
+/* ---------- תמונת WhatsApp ---------- */
+function reportModel(){
+  const data=collectData();
+  const sections=settings.map(section=>{
+    const items=[];
+    let total=0;
+    section.fields.forEach(f=>{
+      const a=Number(data.values[section.id+"_"+f[0]])||0;
+      total+=a;
+      items.push([f[1],a]);
+    });
+    (data.suppliers[section.id]||[]).forEach(s=>{
+      if(s&&(s.name||s.amount)){
+        const a=Number(s.amount)||0;
+        total+=a;
+        items.push([s.name||"ספק",a]);
+      }
+    });
+    return {
+      name:section.name,
+      items,
+      total,
+      note:String(data.sectionNotes[section.id]||"").trim()
+    };
+  });
+  const grand=sections.reduce((s,x)=>s+x.total,0);
+  return {date:el("reportDate").value,sections,grand};
+}
+
+function rrect(ctx,x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);
+  ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);
+  ctx.arcTo(x,y,x+w,y,r);
+  ctx.closePath();
+}
+function T(ctx,text,x,y,font,color,align){
+  ctx.font=font;
+  ctx.fillStyle=color;
+  ctx.textAlign=align;
+  ctx.textBaseline="middle";
+  ctx.fillText(text,x,y);
+}
+function hline(ctx,x1,x2,y,color,width){
+  ctx.fillStyle=color;
+  ctx.fillRect(x1,y,x2-x1,width||1);
+}
+function fmtDate(d){
   try{
-    const url="https://wa.me/?text="+encodeURIComponent(buildReportText());
-    window.location.href=url;
+    return new Date(d+"T12:00:00").toLocaleDateString("he-IL",{
+      weekday:"long",day:"numeric",month:"long",year:"numeric"
+    });
+  }catch(e){return d}
+}
+function shownItems(s){return s.items.filter(i=>i[1]!==0)}
+
+const measureCtx=document.createElement("canvas").getContext("2d");
+function wrapText(text,font,maxW){
+  measureCtx.font=font;
+  const lines=[];
+  String(text).split("\n").forEach(par=>{
+    let cur="";
+    par.split(/\s+/).filter(Boolean).forEach(w=>{
+      const t=cur?cur+" "+w:w;
+      if(measureCtx.measureText(t).width>maxW&&cur){lines.push(cur);cur=w}
+      else cur=t;
+    });
+    if(cur)lines.push(cur);
+  });
+  return lines;
+}
+
+function buildImageBlocks(m,W){
+  const GOLD="#9c7a22",TXT="#1c1b17",MUTED="#6b6556";
+  const NFONT="bold 24px Arial",LH=36;
+  const B=[];
+
+  B.push({h:210,draw(ctx,y){
+    const sg=ctx.createLinearGradient(0,0,W,0);
+    sg.addColorStop(0,"#d9bb6a");
+    sg.addColorStop(0.5,"#9c7a22");
+    sg.addColorStop(1,"#d9bb6a");
+    ctx.fillStyle=sg;
+    ctx.fillRect(0,y,W,12);
+    try{ctx.letterSpacing="7px"}catch(e){}
+    T(ctx,"DREAM ISLAND",W/2,y+66,"bold 44px Arial",GOLD,"center");
+    try{ctx.letterSpacing="0px"}catch(e){}
+    hline(ctx,W/2-60,W/2+60,y+104,GOLD,2);
+    T(ctx,"דוח סוף יום",W/2,y+142,"bold 30px Arial",TXT,"center");
+    T(ctx,fmtDate(m.date),W/2,y+177,"bold 23px Arial",MUTED,"center");
+  }});
+
+  m.sections.forEach(s=>{
+    const items=shownItems(s);
+    const note=s.note||"";
+
+    if(s.total===0&&items.length===0&&!note){
+      B.push({h:62,draw(ctx,y){
+        T(ctx,s.name,W-44,y+28,"bold 24px Arial",MUTED,"right");
+        T(ctx,money(0),44,y+28,"bold 24px Arial",MUTED,"left");
+        hline(ctx,44,W-44,y+52,"rgba(156,122,34,0.18)",1);
+      }});
+      return;
+    }
+
+    const lines=note?wrapText(note,NFONT,W-88-24):[];
+    const noteH=lines.length?lines.length*LH+34:0;
+
+    B.push({h:76+items.length*48+noteH+6+56+30,draw(ctx,y){
+      T(ctx,s.name,W-44,y+30,"bold 33px Arial",GOLD,"right");
+      hline(ctx,44,W-44,y+60,"rgba(156,122,34,0.6)",3);
+      items.forEach((it,i)=>{
+        const ry=y+76+i*48+24;
+        T(ctx,it[0],W-44,ry,"bold 25px Arial",TXT,"right");
+        T(ctx,money(it[1]),44,ry,"bold 25px Arial",TXT,"left");
+      });
+      const ny=y+76+items.length*48;
+      if(lines.length){
+        ctx.fillStyle="rgba(156,122,34,0.07)";
+        rrect(ctx,44,ny+6,W-88,noteH-8,10);
+        ctx.fill();
+        ctx.fillStyle=GOLD;
+        ctx.fillRect(W-48,ny+6,4,noteH-8);
+        T(ctx,"הערות",W-64,ny+26,"bold 20px Arial",GOLD,"right");
+        lines.forEach((l,k)=>T(ctx,l,W-64,ny+54+k*LH,NFONT,TXT,"right"));
+      }
+      const ty=ny+noteH+6;
+      ctx.fillStyle="rgba(156,122,34,0.12)";
+      rrect(ctx,30,ty,W-60,56,12);
+      ctx.fill();
+      T(ctx,"סה״כ "+s.name,W-50,ty+29,"bold 27px Arial",GOLD,"right");
+      T(ctx,money(s.total),50,ty+29,"bold 30px Arial",GOLD,"left");
+    }});
+  });
+
+  B.push({h:190,draw(ctx,y){
+    ctx.fillStyle="rgba(156,122,34,0.09)";
+    rrect(ctx,30,y+10,W-60,140,18);
+    ctx.fill();
+    ctx.strokeStyle=GOLD;
+    ctx.lineWidth=2;
+    rrect(ctx,30,y+10,W-60,140,18);
+    ctx.stroke();
+    T(ctx,"סה״כ כלל האתר",W/2,y+52,"bold 25px Arial",MUTED,"center");
+    T(ctx,money(m.grand),W/2,y+104,"bold 60px Arial",GOLD,"center");
+  }});
+  B.push({h:30,draw(){}});
+  return B;
+}
+
+async function buildReportImage(){
+  const m=reportModel();
+  const W=800,scale=2;
+  const blocks=buildImageBlocks(m,W);
+  const H=blocks.reduce((s,b)=>s+b.h,0);
+  const canvas=document.createElement("canvas");
+  canvas.width=W*scale;
+  canvas.height=H*scale;
+  const ctx=canvas.getContext("2d");
+  ctx.scale(scale,scale);
+  ctx.direction="rtl";
+
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,"#ffffff");
+  g.addColorStop(1,"#fbf7ea");
+  ctx.fillStyle=g;
+  ctx.fillRect(0,0,W,H);
+
+  let y=0;
+  blocks.forEach(b=>{
+    ctx.save();
+    ctx.direction="rtl";
+    b.draw(ctx,y);
+    ctx.restore();
+    y+=b.h;
+  });
+  return new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
+}
+
+async function shareWhatsApp(){
+  try{
+    const blob=await buildReportImage();
+    const name="DREAM-ISLAND-"+(el("reportDate").value||"report")+".png";
+    const file=new File([blob],name,{type:"image/png"});
+
+    if(navigator.canShare&&navigator.canShare({files:[file]})){
+      await navigator.share({files:[file],title:"DREAM ISLAND"});
+      return;
+    }
+
+    const url=URL.createObjectURL(blob);
+    const link=document.createElement("a");
+    link.href=url;
+    link.download=name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    message("התמונה ירדה למכשיר. אפשר לשלוח אותה ב-WhatsApp מהגלריה");
   }catch(e){
-    message("לא ניתן לפתוח את WhatsApp");
+    if(e&&e.name==="AbortError")return;
+    message("לא ניתן ליצור תמונה");
   }
 }
 
-async function saveReport(){
+/* ---------- זיכרון שמות ספקים (השלמה אוטומטית) ---------- */
+const SUP_KEY="supplierNames";
+function loadSuppliers(){
+  try{return JSON.parse(localStorage.getItem(SUP_KEY)||"[]")}catch(e){return []}
+}
+function refreshSupplierList(){
+  el("supplierList").innerHTML=loadSuppliers().map(n=>'<option value="'+escapeHtml(n)+'">').join("");
+}
+function rememberSupplier(name){
+  name=String(name||"").trim();
+  if(!name)return;
+  const list=loadSuppliers();
+  if(list.some(n=>n.toLowerCase()===name.toLowerCase()))return;
+  list.push(name);
+  list.sort((a,b)=>a.localeCompare(b,"he"));
+  try{localStorage.setItem(SUP_KEY,JSON.stringify(list))}catch(e){}
+  refreshSupplierList();
+}
+function seedSuppliers(){
   try{
+    (reports||[]).forEach(r=>{
+      const sup=(r.data&&r.data.suppliers)||{};
+      Object.keys(sup).forEach(k=>{
+        (sup[k]||[]).forEach(s=>{if(s&&s.name)rememberSupplier(s.name)});
+      });
+    });
+  }catch(e){}
+}
+document.addEventListener("change",function(e){
+  if(e.target&&e.target.hasAttribute&&e.target.hasAttribute("data-supplier-name")){
+    rememberSupplier(e.target.value);
+  }
+});
+refreshSupplierList();
+
+/* ---------- שמירת דוח (כולל מניעת כפילות לאותו תאריך) ---------- */
+function askDuplicate(date){
+  return new Promise(resolve=>{
+    const wrap=document.createElement("div");
+    wrap.style.cssText="position:fixed;inset:0;background:#0007;z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px";
+    wrap.innerHTML=
+      '<div style="background:#fff;border-radius:14px;padding:20px;max-width:340px;width:100%;text-align:center;direction:rtl">'+
+      '<h3 style="margin:0 0 8px;color:#176b45">כבר קיים דוח לתאריך הזה</h3>'+
+      '<p style="margin:0 0 14px;color:#444">'+escapeHtml(date)+'<br>מה לעשות?</p>'+
+      '<button data-a="update" style="width:100%;margin:4px 0">עדכון הדוח הקיים</button>'+
+      '<button data-a="new" class="secondary" style="width:100%;margin:4px 0">שמירה כדוח נוסף</button>'+
+      '<button data-a="cancel" class="danger" style="width:100%;margin:4px 0">ביטול</button>'+
+      '</div>';
+    wrap.addEventListener("click",e=>{
+      const a=e.target.getAttribute&&e.target.getAttribute("data-a");
+      if(!a)return;
+      wrap.remove();
+      resolve(a);
+    });
+    document.body.appendChild(wrap);
+  });
+}
+
+async function saveReport(){
+  document.querySelectorAll("[data-supplier-name]").forEach(i=>rememberSupplier(i.value));
+
+  try{
+    if(currentId===null){
+      let list=null;
+      try{list=(await api("/api/reports")).reports}catch(e){}
+      if(list){
+        reports=list;
+        const date=el("reportDate").value;
+        const existing=reports.find(r=>r.report_date===date);
+        if(existing){
+          const choice=await askDuplicate(date);
+          if(choice==="cancel")return;
+          if(choice==="update")currentId=existing.id;
+        }
+      }
+    }
+
     const result=await api("/api/reports","POST",{
       id:currentId,
       date:el("reportDate").value,
@@ -323,6 +649,7 @@ async function saveReport(){
   }
 }
 
+/* ---------- דוחות קודמים ---------- */
 function renderHistory(){
   if(!reports.length){
     el("history").innerHTML="אין עדיין דוחות שמורים";
@@ -363,6 +690,7 @@ async function deleteReport(id){
   }
 }
 
+/* ---------- הגדרות ---------- */
 function renderSettings(){
   let html="";
   settings.forEach((section,index)=>{
@@ -408,1131 +736,147 @@ async function saveSettings(){
   }
 }
 
+/* ---------- סיכום ספקים (שבועי / חודשי) ---------- */
+let sumMode="week";
+let sumAnchor=new Date();
+sumAnchor.setHours(12,0,0,0);
+
+const ymd=d=>d.toLocaleDateString("en-CA");
+const shortDate=d=>d.toLocaleDateString("he-IL",{day:"numeric",month:"numeric"});
+
+function sumRange(){
+  if(sumMode==="week"){
+    const s=new Date(sumAnchor);
+    s.setDate(s.getDate()-s.getDay());
+    const e=new Date(s);
+    e.setDate(e.getDate()+6);
+    return {s,e,label:shortDate(s)+" – "+shortDate(e)+" "+e.getFullYear()};
+  }
+  const s=new Date(sumAnchor.getFullYear(),sumAnchor.getMonth(),1,12);
+  const e=new Date(sumAnchor.getFullYear(),sumAnchor.getMonth()+1,0,12);
+  return {s,e,label:sumAnchor.toLocaleDateString("he-IL",{month:"long",year:"numeric"})};
+}
+
+function supplierEntries(){
+  const list=[];
+  (reports||[]).forEach(r=>{
+    const sup=(r.data&&r.data.suppliers)||{};
+    Object.keys(sup).forEach(sec=>{
+      (sup[sec]||[]).forEach(s=>{
+        if(!s)return;
+        const amount=Number(s.amount)||0;
+        const name=String(s.name||"").trim().replace(/\s+/g," ");
+        if(!name&&!amount)return;
+        list.push({
+          name:name||"ללא שם",
+          key:(name||"ללא שם").toLowerCase(),
+          amount:amount,
+          date:r.report_date
+        });
+      });
+    });
+  });
+  return list;
+}
+
+function renderSummary(){
+  const {s,e,label}=sumRange();
+  const from=ymd(s),to=ymd(e);
+  const all=supplierEntries();
+
+  const groups={};
+  all.forEach(x=>{
+    if(x.date<from||x.date>to)return;
+    const g=groups[x.key]||(groups[x.key]={name:x.name,total:0,days:new Set()});
+    g.total+=x.amount;
+    g.days.add(x.date);
+  });
+
+  const monthly={};
+  all.forEach(x=>{
+    const g=monthly[x.key]||(monthly[x.key]={sum:0,months:new Set()});
+    g.sum+=x.amount;
+    g.months.add(String(x.date).slice(0,7));
+  });
+
+  const rows=Object.keys(groups).map(k=>{
+    const g=groups[k];
+    const days=g.days.size;
+    const m=monthly[k];
+    return {
+      name:g.name,
+      total:g.total,
+      days:days,
+      perDay:days?g.total/days:0,
+      monthAvg:m&&m.months.size?m.sum/m.months.size:0,
+      monthsCount:m?m.months.size:0
+    };
+  }).sort((a,b)=>b.total-a.total);
+
+  const grand=rows.reduce((t,r)=>t+r.total,0);
+  const isMonth=sumMode==="month";
+  const th='style="padding:8px;text-align:right;border-bottom:2px solid #176b45;white-space:nowrap"';
+  const td='style="padding:8px;border-bottom:1px solid #e5eae6;white-space:nowrap"';
+
+  let html='<h2>סיכום ספקים</h2>'+
+    '<div class="actions">'+
+      '<button class="'+(sumMode==="week"?"":"secondary")+'" onclick="sumSet(\'week\')">שבועי</button>'+
+      '<button class="'+(sumMode==="month"?"":"secondary")+'" onclick="sumSet(\'month\')">חודשי</button>'+
+    '</div>'+
+    '<div style="display:flex;align-items:center;justify-content:space-between;margin:10px 0">'+
+      '<button class="secondary" onclick="sumMove(1)">‹</button>'+
+      '<strong>'+escapeHtml(label)+'</strong>'+
+      '<button class="secondary" onclick="sumMove(-1)">›</button>'+
+    '</div>';
+
+  if(!rows.length){
+    html+='<p class="small">אין נתוני ספקים בתקופה הזו.</p>';
+  }else{
+    html+='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:15px"><tr>'+
+      '<th '+th+'>ספק</th><th '+th+'>סה״כ</th><th '+th+'>ימי הזמנה</th><th '+th+'>ממוצע להזמנה</th>'+
+      (isMonth?'<th '+th+'>ממוצע חודשי</th>':'')+
+      '</tr>';
+    rows.forEach(r=>{
+      html+='<tr><td '+td+'>'+escapeHtml(r.name)+'</td>'+
+        '<td '+td+'><strong>'+money(r.total)+'</strong></td>'+
+        '<td '+td+'>'+r.days+'</td>'+
+        '<td '+td+'>'+money(r.perDay)+'</td>'+
+        (isMonth?'<td '+td+'>'+money(r.monthAvg)+' <span class="small">('+r.monthsCount+' חו׳)</span></td>':'')+
+        '</tr>';
+    });
+    html+='</table></div>'+
+      '<div class="total"><span>סה״כ '+(isMonth?"חודש":"שבוע")+' · '+rows.length+' ספקים</span><strong>'+money(grand)+'</strong></div>';
+  }
+
+  html+='<p class="small">'+(isMonth
+    ?'ממוצע חודשי = סך כל ההזמנות מהספק חלקי מספר החודשים שבהם הזמנת ממנו (כולל החודש הנוכחי).'
+    :'ממוצע להזמנה = סה״כ חלקי מספר הימים שבהם הוזמן מהספק.')+
+    ' ספקים מזוהים לפי שם זהה. השבוע מתחיל ביום ראשון.</p>'+
+    '<button class="secondary" onclick="showReport()">חזרה לדוח</button>';
+
+  el("summaryView").innerHTML=html;
+}
+
+function sumSet(mode){sumMode=mode;renderSummary()}
+function sumMove(dir){
+  if(sumMode==="week")sumAnchor.setDate(sumAnchor.getDate()+7*dir);
+  else sumAnchor.setMonth(sumAnchor.getMonth()+dir,1);
+  renderSummary();
+}
+
+async function showSummary(){
+  hideAll();
+  el("summaryView").classList.remove("hidden");
+  el("summaryView").innerHTML='<p class="small">טוען...</p>';
+  try{
+    reports=(await api("/api/reports")).reports;
+  }catch(e){
+    message(e.message);
+  }
+  renderSummary();
+}
+
 start();
 </script>
 </body>
 </html>
-<script>
-async function buildReportImage(){
-  const data=collectData();
-  const rows=[];
-  rows.push({t:"title",l:"DREAM ISLAND"});
-  rows.push({t:"sub",l:"דוח סוף יום - "+el("reportDate").value});
-  let grand=0;
-
-  settings.forEach(section=>{
-    let total=0;
-    const items=[];
-    section.fields.forEach(f=>{
-      const a=Number(data.values[section.id+"_"+f[0]])||0;
-      total+=a;
-      items.push([f[1],a]);
-    });
-    (data.suppliers[section.id]||[]).forEach(s=>{
-      if(s.name||s.amount){
-        const a=Number(s.amount)||0;
-        total+=a;
-        items.push([s.name||"ספק",a]);
-      }
-    });
-    grand+=total;
-    rows.push({t:"head",l:section.name});
-    items.forEach(i=>rows.push({t:"row",l:i[0],v:money(i[1])}));
-    rows.push({t:"total",l:"סה״כ "+section.name,v:money(total)});
-  });
-  rows.push({t:"grand",l:"סה״כ לאחר התאמה",v:money(grand)});
-
-  const heights={title:80,sub:50,head:56,row:40,total:48,grand:80};
-  const W=800;
-  let H=20;
-  rows.forEach(r=>{H+=heights[r.t]});
-  H+=20;
-
-  const scale=2;
-  const canvas=document.createElement("canvas");
-  canvas.width=W*scale;
-  canvas.height=H*scale;
-  const ctx=canvas.getContext("2d");
-  ctx.scale(scale,scale);
-  ctx.direction="rtl";
-  ctx.textBaseline="middle";
-
-  ctx.fillStyle="#ffffff";
-  ctx.fillRect(0,0,W,H);
-
-  let y=0;
-  rows.forEach(r=>{
-    const h=heights[r.t];
-    if(r.t==="title"){
-      ctx.fillStyle="#176b45";
-      ctx.fillRect(0,0,W,h);
-      ctx.fillStyle="#ffffff";
-      ctx.font="bold 34px Arial";
-      ctx.textAlign="center";
-      ctx.fillText(r.l,W/2,h/2);
-    }else if(r.t==="sub"){
-      ctx.fillStyle="#20352a";
-      ctx.font="bold 24px Arial";
-      ctx.textAlign="center";
-      ctx.fillText(r.l,W/2,y+h/2);
-    }else if(r.t==="head"){
-      ctx.fillStyle="#176b45";
-      ctx.font="bold 28px Arial";
-      ctx.textAlign="right";
-      ctx.fillText(r.l,W-30,y+h/2+6);
-      ctx.fillRect(30,y+h-6,W-60,2);
-    }else if(r.t==="row"){
-      ctx.fillStyle="#20352a";
-      ctx.font="22px Arial";
-      ctx.textAlign="right";
-      ctx.fillText(r.l,W-30,y+h/2);
-      ctx.textAlign="left";
-      ctx.fillText(r.v,30,y+h/2);
-    }else if(r.t==="total"){
-      ctx.fillStyle="#eaf4ed";
-      ctx.fillRect(20,y+4,W-40,h-8);
-      ctx.fillStyle="#176b45";
-      ctx.font="bold 24px Arial";
-      ctx.textAlign="right";
-      ctx.fillText(r.l,W-34,y+h/2);
-      ctx.textAlign="left";
-      ctx.fillText(r.v,34,y+h/2);
-    }else if(r.t==="grand"){
-      ctx.fillStyle="#176b45";
-      ctx.fillRect(0,y,W,h);
-      ctx.fillStyle="#ffffff";
-      ctx.font="bold 30px Arial";
-      ctx.textAlign="right";
-      ctx.fillText(r.l,W-30,y+h/2);
-      ctx.textAlign="left";
-      ctx.fillText(r.v,30,y+h/2);
-    }
-    y+=h;
-  });
-
-  return new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
-}
-
-async function shareWhatsApp(){
-  try{
-    const blob=await buildReportImage();
-    const name="DREAM-ISLAND-"+(el("reportDate").value||"report")+".png";
-    const file=new File([blob],name,{type:"image/png"});
-
-    if(navigator.canShare&&navigator.canShare({files:[file]})){
-      await navigator.share({files:[file],title:"DREAM ISLAND"});
-      return;
-    }
-
-    const url=URL.createObjectURL(blob);
-    const link=document.createElement("a");
-    link.href=url;
-    link.download=name;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(()=>URL.revokeObjectURL(url),1000);
-    message("התמונה ירדה למכשיר. אפשר לשלוח אותה ב-WhatsApp מהגלריה");
-  }catch(e){
-    if(e&&e.name==="AbortError")return;
-    message("לא ניתן ליצור תמונה");
-  }
-}
-</script>
-<script>
-function reportModel(){
-  const data=collectData();
-  const sections=settings.map(section=>{
-    const items=[];
-    let total=0;
-    section.fields.forEach(f=>{
-      const a=Number(data.values[section.id+"_"+f[0]])||0;
-      total+=a;
-      items.push([f[1],a]);
-    });
-    (data.suppliers[section.id]||[]).forEach(s=>{
-      if(s.name||s.amount){
-        const a=Number(s.amount)||0;
-        total+=a;
-        items.push([s.name||"ספק",a]);
-      }
-    });
-    return {name:section.name,items,total};
-  });
-  const grand=sections.reduce((s,x)=>s+x.total,0);
-  return {date:el("reportDate").value,sections,grand};
-}
-
-function rrect(ctx,x,y,w,h,r){
-  ctx.beginPath();
-  ctx.moveTo(x+r,y);
-  ctx.arcTo(x+w,y,x+w,y+h,r);
-  ctx.arcTo(x+w,y+h,x,y+h,r);
-  ctx.arcTo(x,y+h,x,y,r);
-  ctx.arcTo(x,y,x+w,y,r);
-  ctx.closePath();
-}
-function T(ctx,text,x,y,font,color,align){
-  ctx.font=font;
-  ctx.fillStyle=color;
-  ctx.textAlign=align;
-  ctx.textBaseline="middle";
-  ctx.fillText(text,x,y);
-}
-function hline(ctx,x1,x2,y,color,width){
-  ctx.fillStyle=color;
-  ctx.fillRect(x1,y,x2-x1,width||1);
-}
-function fmtDate(d){
-  try{
-    return new Date(d+"T12:00:00").toLocaleDateString("he-IL",{
-      weekday:"long",day:"numeric",month:"long",year:"numeric"
-    });
-  }catch(e){return d}
-}
-function shownItems(s){return s.items.filter(i=>i[1]!==0)}
-
-const REPORT_V3={};
-
-REPORT_V3.B={
-  bg(ctx,W,H){
-    const g=ctx.createLinearGradient(0,0,0,H);
-    g.addColorStop(0,"#ffffff");
-    g.addColorStop(1,"#fbf7ea");
-    ctx.fillStyle=g;
-    ctx.fillRect(0,0,W,H);
-  },
-  build(m,W){
-    const GOLD="#9c7a22",TXT="#1c1b17",MUTED="#6b6556";
-    const B=[];
-    B.push({h:210,draw(ctx,y){
-      const sg=ctx.createLinearGradient(0,0,W,0);
-      sg.addColorStop(0,"#d9bb6a");
-      sg.addColorStop(0.5,"#9c7a22");
-      sg.addColorStop(1,"#d9bb6a");
-      ctx.fillStyle=sg;
-      ctx.fillRect(0,y,W,12);
-      try{ctx.letterSpacing="7px"}catch(e){}
-      T(ctx,"DREAM ISLAND",W/2,y+66,"bold 44px Arial",GOLD,"center");
-      try{ctx.letterSpacing="0px"}catch(e){}
-      hline(ctx,W/2-60,W/2+60,y+104,GOLD,2);
-      T(ctx,"דוח סוף יום",W/2,y+142,"bold 30px Arial",TXT,"center");
-      T(ctx,fmtDate(m.date),W/2,y+177,"bold 23px Arial",MUTED,"center");
-    }});
-    B.push({h:190,draw(ctx,y){
-      ctx.fillStyle="rgba(156,122,34,0.09)";
-      rrect(ctx,30,y+10,W-60,140,18);
-      ctx.fill();
-      ctx.strokeStyle=GOLD;
-      ctx.lineWidth=2;
-      rrect(ctx,30,y+10,W-60,140,18);
-      ctx.stroke();
-      T(ctx,"סה״כ לאחר התאמה",W/2,y+52,"bold 25px Arial",MUTED,"center");
-      T(ctx,money(m.grand),W/2,y+104,"bold 60px Arial",GOLD,"center");
-    }});
-    const chart=m.sections.map((s,i)=>({s,i})).filter(d=>d.s.total>0);
-    if(chart.length){
-      const PAL=["#9c7a22","#c9a24a","#6b5a2c","#d9bb6a","#b8860b","#8a6d3b"];
-      B.push({h:80,draw(ctx,y){
-        T(ctx,"התפלגות לפי מחלקה",W-44,y+40,"bold 31px Arial",GOLD,"right");
-        hline(ctx,44,W-44,y+66,"rgba(156,122,34,0.6)",3);
-      }});
-      chart.forEach(d=>{
-        B.push({h:78,draw(ctx,y){
-          T(ctx,d.s.name,W-44,y+20,"bold 25px Arial",TXT,"right");
-          const amount=money(d.s.total);
-          T(ctx,amount,44,y+20,"bold 25px Arial",TXT,"left");
-          ctx.font="bold 25px Arial";
-          const aw=ctx.measureText(amount).width;
-          const pct=m.grand>0?Math.round(d.s.total/m.grand*100):0;
-          T(ctx,pct+"%",44+aw+14,y+22,"bold 20px Arial",MUTED,"left");
-          ctx.fillStyle="rgba(156,122,34,0.14)";
-          rrect(ctx,44,y+44,W-88,16,8);
-          ctx.fill();
-          const fw=Math.max(16,(W-88)*d.s.total/m.grand);
-          ctx.fillStyle=PAL[d.i%PAL.length];
-          rrect(ctx,W-44-fw,y+44,fw,16,8);
-          ctx.fill();
-        }});
-      });
-      B.push({h:30,draw(){}});
-      B.push({h:84,draw(ctx,y){
-        T(ctx,"פירוט",W-44,y+40,"bold 31px Arial",GOLD,"right");
-        hline(ctx,44,W-44,y+66,"rgba(156,122,34,0.6)",3);
-      }});
-    }
-    m.sections.forEach(s=>{
-      const items=shownItems(s);
-      if(s.total===0&&items.length===0){
-        B.push({h:62,draw(ctx,y){
-          T(ctx,s.name,W-44,y+28,"bold 24px Arial",MUTED,"right");
-          T(ctx,money(0),44,y+28,"bold 24px Arial",MUTED,"left");
-          hline(ctx,44,W-44,y+52,"rgba(156,122,34,0.18)",1);
-        }});
-        return;
-      }
-      B.push({h:74+items.length*48+22,draw(ctx,y){
-        T(ctx,s.name,W-44,y+30,"bold 33px Arial",GOLD,"right");
-        T(ctx,money(s.total),44,y+30,"bold 31px Arial",GOLD,"left");
-        hline(ctx,44,W-44,y+60,"rgba(156,122,34,0.6)",3);
-        items.forEach((it,i)=>{
-          const ry=y+76+i*48+24;
-          T(ctx,it[0],W-44,ry,"bold 25px Arial",TXT,"right");
-          T(ctx,money(it[1]),44,ry,"bold 25px Arial",TXT,"left");
-        });
-      }});
-    });
-    B.push({h:40,draw(){}});
-    return B;
-  }
-};
-
-async function buildReportImage(styleKey,model){
-  const style=REPORT_V3[styleKey||"B"]||REPORT_V3.B;
-  const m=model||reportModel();
-  const W=800,scale=2;
-  const blocks=style.build(m,W);
-  const H=blocks.reduce((s,b)=>s+b.h,0);
-  const canvas=document.createElement("canvas");
-  canvas.width=W*scale;
-  canvas.height=H*scale;
-  const ctx=canvas.getContext("2d");
-  ctx.scale(scale,scale);
-  ctx.direction="rtl";
-  style.bg(ctx,W,H);
-  let y=0;
-  blocks.forEach(b=>{
-    ctx.save();
-    ctx.direction="rtl";
-    b.draw(ctx,y);
-    ctx.restore();
-    y+=b.h;
-  });
-  return new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
-}
-
-async function shareWhatsApp(){
-  try{
-    const blob=await buildReportImage();
-    const name="DREAM-ISLAND-"+(el("reportDate").value||"report")+".png";
-    const file=new File([blob],name,{type:"image/png"});
-
-    if(navigator.canShare&&navigator.canShare({files:[file]})){
-      await navigator.share({files:[file],title:"DREAM ISLAND"});
-      return;
-    }
-
-    const url=URL.createObjectURL(blob);
-    const link=document.createElement("a");
-    link.href=url;
-    link.download=name;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(()=>URL.revokeObjectURL(url),1000);
-    message("התמונה ירדה למכשיר. אפשר לשלוח אותה ב-WhatsApp מהגלריה");
-  }catch(e){
-    if(e&&e.name==="AbortError")return;
-    message("לא ניתן ליצור תמונה");
-  }
-}
-</script>
-<script>
-function reportModel(){
-  const data=collectData();
-  const sections=settings.map(section=>{
-    const items=[];
-    let total=0;
-    section.fields.forEach(f=>{
-      const a=Number(data.values[section.id+"_"+f[0]])||0;
-      total+=a;
-      items.push([f[1],a]);
-    });
-    (data.suppliers[section.id]||[]).forEach(s=>{
-      if(s.name||s.amount){
-        const a=Number(s.amount)||0;
-        total+=a;
-        items.push([s.name||"ספק",a]);
-      }
-    });
-    return {name:section.name,items,total};
-  });
-  const grand=sections.reduce((s,x)=>s+x.total,0);
-  return {date:el("reportDate").value,sections,grand};
-}
-
-function rrect(ctx,x,y,w,h,r){
-  ctx.beginPath();
-  ctx.moveTo(x+r,y);
-  ctx.arcTo(x+w,y,x+w,y+h,r);
-  ctx.arcTo(x+w,y+h,x,y+h,r);
-  ctx.arcTo(x,y+h,x,y,r);
-  ctx.arcTo(x,y,x+w,y,r);
-  ctx.closePath();
-}
-function T(ctx,text,x,y,font,color,align){
-  ctx.font=font;
-  ctx.fillStyle=color;
-  ctx.textAlign=align;
-  ctx.textBaseline="middle";
-  ctx.fillText(text,x,y);
-}
-function hline(ctx,x1,x2,y,color,width){
-  ctx.fillStyle=color;
-  ctx.fillRect(x1,y,x2-x1,width||1);
-}
-function fmtDate(d){
-  try{
-    return new Date(d+"T12:00:00").toLocaleDateString("he-IL",{
-      weekday:"long",day:"numeric",month:"long",year:"numeric"
-    });
-  }catch(e){return d}
-}
-function shownItems(s){return s.items.filter(i=>i[1]!==0)}
-
-const REPORT_V5={};
-
-REPORT_V5.B={
-  bg(ctx,W,H){
-    const g=ctx.createLinearGradient(0,0,0,H);
-    g.addColorStop(0,"#ffffff");
-    g.addColorStop(1,"#fbf7ea");
-    ctx.fillStyle=g;
-    ctx.fillRect(0,0,W,H);
-  },
-  build(m,W){
-    const GOLD="#9c7a22",TXT="#1c1b17",MUTED="#6b6556";
-    const B=[];
-    B.push({h:210,draw(ctx,y){
-      const sg=ctx.createLinearGradient(0,0,W,0);
-      sg.addColorStop(0,"#d9bb6a");
-      sg.addColorStop(0.5,"#9c7a22");
-      sg.addColorStop(1,"#d9bb6a");
-      ctx.fillStyle=sg;
-      ctx.fillRect(0,y,W,12);
-      try{ctx.letterSpacing="7px"}catch(e){}
-      T(ctx,"DREAM ISLAND",W/2,y+66,"bold 44px Arial",GOLD,"center");
-      try{ctx.letterSpacing="0px"}catch(e){}
-      hline(ctx,W/2-60,W/2+60,y+104,GOLD,2);
-      T(ctx,"דוח סוף יום",W/2,y+142,"bold 30px Arial",TXT,"center");
-      T(ctx,fmtDate(m.date),W/2,y+177,"bold 23px Arial",MUTED,"center");
-    }});
-    m.sections.forEach(s=>{
-      const items=shownItems(s);
-      if(s.total===0&&items.length===0){
-        B.push({h:62,draw(ctx,y){
-          T(ctx,s.name,W-44,y+28,"bold 24px Arial",MUTED,"right");
-          T(ctx,money(0),44,y+28,"bold 24px Arial",MUTED,"left");
-          hline(ctx,44,W-44,y+52,"rgba(156,122,34,0.18)",1);
-        }});
-        return;
-      }
-      B.push({h:76+items.length*48+6+56+30,draw(ctx,y){
-        T(ctx,s.name,W-44,y+30,"bold 33px Arial",GOLD,"right");
-        hline(ctx,44,W-44,y+60,"rgba(156,122,34,0.6)",3);
-        items.forEach((it,i)=>{
-          const ry=y+76+i*48+24;
-          T(ctx,it[0],W-44,ry,"bold 25px Arial",TXT,"right");
-          T(ctx,money(it[1]),44,ry,"bold 25px Arial",TXT,"left");
-        });
-        const ty=y+76+items.length*48+6;
-        ctx.fillStyle="rgba(156,122,34,0.12)";
-        rrect(ctx,30,ty,W-60,56,12);
-        ctx.fill();
-        T(ctx,"סה״כ "+s.name,W-50,ty+29,"bold 27px Arial",GOLD,"right");
-        T(ctx,money(s.total),50,ty+29,"bold 30px Arial",GOLD,"left");
-      }});
-    });
-    B.push({h:190,draw(ctx,y){
-      ctx.fillStyle="rgba(156,122,34,0.09)";
-      rrect(ctx,30,y+10,W-60,140,18);
-      ctx.fill();
-      ctx.strokeStyle=GOLD;
-      ctx.lineWidth=2;
-      rrect(ctx,30,y+10,W-60,140,18);
-      ctx.stroke();
-      T(ctx,"סה״כ לאחר התאמה",W/2,y+52,"bold 25px Arial",MUTED,"center");
-      T(ctx,money(m.grand),W/2,y+104,"bold 60px Arial",GOLD,"center");
-    }});
-    B.push({h:30,draw(){}});
-    return B;
-  }
-};
-
-async function buildReportImage(styleKey,model){
-  const style=REPORT_V5[styleKey||"B"]||REPORT_V5.B;
-  const m=model||reportModel();
-  const W=800,scale=2;
-  const blocks=style.build(m,W);
-  const H=blocks.reduce((s,b)=>s+b.h,0);
-  const canvas=document.createElement("canvas");
-  canvas.width=W*scale;
-  canvas.height=H*scale;
-  const ctx=canvas.getContext("2d");
-  ctx.scale(scale,scale);
-  ctx.direction="rtl";
-  style.bg(ctx,W,H);
-  let y=0;
-  blocks.forEach(b=>{
-    ctx.save();
-    ctx.direction="rtl";
-    b.draw(ctx,y);
-    ctx.restore();
-    y+=b.h;
-  });
-  return new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
-}
-
-async function shareWhatsApp(){
-  try{
-    const blob=await buildReportImage();
-    const name="DREAM-ISLAND-"+(el("reportDate").value||"report")+".png";
-    const file=new File([blob],name,{type:"image/png"});
-
-    if(navigator.canShare&&navigator.canShare({files:[file]})){
-      await navigator.share({files:[file],title:"DREAM ISLAND"});
-      return;
-    }
-
-    const url=URL.createObjectURL(blob);
-    const link=document.createElement("a");
-    link.href=url;
-    link.download=name;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(()=>URL.revokeObjectURL(url),1000);
-    message("התמונה ירדה למכשיר. אפשר לשלוח אותה ב-WhatsApp מהגלריה");
-  }catch(e){
-    if(e&&e.name==="AbortError")return;
-    message("לא ניתן ליצור תמונה");
-  }
-}
-</script>
-<script>
-(function(){
-  const NEW_LABEL="סה״כ כלל האתר";
-  const OLD_LABEL="סה״כ לאחר התאמה";
-
-  const origT=T;
-  T=function(ctx,text,...rest){
-    return origT(ctx,text===OLD_LABEL?NEW_LABEL:text,...rest);
-  };
-
-  const origText=buildReportText;
-  buildReportText=function(){
-    return origText().split(OLD_LABEL).join(NEW_LABEL);
-  };
-
-  document.querySelectorAll(".grand span").forEach(function(span){
-    if(span.textContent.trim()===OLD_LABEL)span.textContent=NEW_LABEL;
-  });
-})();
-</script>
-<script>
-(function(){
-  const KEY="supplierNames";
-
-  function load(){
-    try{return JSON.parse(localStorage.getItem(KEY)||"[]")}catch(e){return []}
-  }
-  function save(list){
-    try{localStorage.setItem(KEY,JSON.stringify(list))}catch(e){}
-  }
-
-  // רשימת ההצעות
-  const dl=document.createElement("datalist");
-  dl.id="supplierList";
-  document.body.appendChild(dl);
-
-  function refreshList(){
-    dl.innerHTML=load().map(n=>'<option value="'+escapeHtml(n)+'">').join("");
-  }
-
-  function remember(name){
-    name=String(name||"").trim();
-    if(!name)return;
-    const list=load();
-    if(list.some(n=>n.toLowerCase()===name.toLowerCase()))return;
-    list.push(name);
-    list.sort((a,b)=>a.localeCompare(b,"he"));
-    save(list);
-    refreshList();
-  }
-
-  // חיבור שדות שם ספק לרשימה
-  function attach(){
-    document.querySelectorAll("[data-supplier-name]").forEach(inp=>{
-      inp.setAttribute("list","supplierList");
-      inp.setAttribute("autocomplete","off");
-    });
-  }
-
-  // זכירת שם כשעוזבים את השדה
-  document.addEventListener("change",function(e){
-    if(e.target&&e.target.hasAttribute&&e.target.hasAttribute("data-supplier-name")){
-      remember(e.target.value);
-    }
-  });
-
-  // זכירה גם בשמירת דוח
-  const origSave=saveReport;
-  saveReport=async function(){
-    document.querySelectorAll("[data-supplier-name]").forEach(i=>remember(i.value));
-    return origSave.apply(this,arguments);
-  };
-
-  // חיבור מחדש אחרי כל בנייה של הטופס
-  const origRender=renderSections;
-  renderSections=function(data){
-    origRender(data);
-    attach();
-  };
-
-  // למקרה שהטופס כבר נבנה
-  refreshList();
-  attach();
-
-  // הוספת ספקים מדוחות קודמים שכבר שמורים
-  (function seedFromReports(){
-    try{
-      (reports||[]).forEach(r=>{
-        const sup=(r.data&&r.data.suppliers)||{};
-        Object.keys(sup).forEach(k=>{
-          (sup[k]||[]).forEach(s=>{if(s&&s.name)remember(s.name)});
-        });
-      });
-    }catch(e){}
-  })();
-})();
-</script>
-<script>
-(function(){
-  const GOLD="#9c7a22",MUTED="#6b6556",TXT="#1c1b17";
-  const NFONT="bold 24px Arial",LH=36;
-  const meas=document.createElement("canvas").getContext("2d");
-
-  function wrap(text,font,maxW){
-    meas.font=font;
-    const lines=[];
-    String(text).split("\n").forEach(par=>{
-      let cur="";
-      par.split(/\s+/).filter(Boolean).forEach(w=>{
-        const t=cur?cur+" "+w:w;
-        if(meas.measureText(t).width>maxW&&cur){lines.push(cur);cur=w}
-        else cur=t;
-      });
-      if(cur)lines.push(cur);
-    });
-    return lines;
-  }
-
-  // 1. טופס: תיבת הערות מתחת לכל מחלקה, מעל שורת הסה"כ
-  const origRender=renderSections;
-  renderSections=function(data){
-    origRender(data);
-    const saved=(data&&data.sectionNotes)||{};
-    settings.forEach(section=>{
-      const totalEl=el("total_"+section.id);
-      if(!totalEl)return;
-      const box=totalEl.parentElement;
-      const d=document.createElement("div");
-      d.innerHTML='<label>הערות</label>'+
-        '<textarea class="sectionNote" data-note-section="'+section.id+'" rows="2" '+
-        'placeholder="הקלד הערה..." style="width:100%;padding:12px;border:1px solid #cbd5ce;border-radius:8px;font-size:16px;font-family:inherit;resize:vertical"></textarea>';
-      d.querySelector("textarea").value=saved[section.id]||"";
-      box.parentNode.insertBefore(d,box);
-    });
-  };
-
-  // 2. שמירה/טעינה: ההערות נשמרות עם הדוח
-  const origCollect=collectData;
-  collectData=function(){
-    const r=origCollect();
-    const notes={};
-    document.querySelectorAll(".sectionNote").forEach(i=>{notes[i.dataset.noteSection]=i.value});
-    r.sectionNotes=notes;
-    return r;
-  };
-
-  // 3. דוח טקסט: הערות לפני סה"כ המחלקה, רק אם נכתבה הערה
-  const origText=buildReportText;
-  buildReportText=function(){
-    const notes=collectData().sectionNotes||{};
-    let text=origText();
-    settings.forEach(section=>{
-      const n=String(notes[section.id]||"").trim();
-      if(!n)return;
-      const marker="\nסה״כ "+section.name+": ";
-      const idx=text.indexOf(marker);
-      if(idx>-1)text=text.slice(0,idx)+"\nהערות: "+n+text.slice(idx);
-    });
-    return text;
-  };
-
-  // 4. תמונת WhatsApp: בנייה מחדש עם הערות מתחת לפריטים של כל מחלקה
-  const origModel=reportModel;
-  reportModel=function(){
-    const m=origModel();
-    const notes=collectData().sectionNotes||{};
-    m.sections.forEach((s,i)=>{s.sectionNote=String(notes[settings[i].id]||"").trim()});
-    return m;
-  };
-
-  REPORT_V5.B.build=function(m,W){
-    const B=[];
-    B.push({h:210,draw(ctx,y){
-      const sg=ctx.createLinearGradient(0,0,W,0);
-      sg.addColorStop(0,"#d9bb6a");sg.addColorStop(0.5,"#9c7a22");sg.addColorStop(1,"#d9bb6a");
-      ctx.fillStyle=sg;ctx.fillRect(0,y,W,12);
-      try{ctx.letterSpacing="7px"}catch(e){}
-      T(ctx,"DREAM ISLAND",W/2,y+66,"bold 44px Arial",GOLD,"center");
-      try{ctx.letterSpacing="0px"}catch(e){}
-      hline(ctx,W/2-60,W/2+60,y+104,GOLD,2);
-      T(ctx,"דוח סוף יום",W/2,y+142,"bold 30px Arial",TXT,"center");
-      T(ctx,fmtDate(m.date),W/2,y+177,"bold 23px Arial",MUTED,"center");
-    }});
-
-    m.sections.forEach(s=>{
-      const items=shownItems(s);
-      const note=s.sectionNote||"";
-      if(s.total===0&&items.length===0&&!note){
-        B.push({h:62,draw(ctx,y){
-          T(ctx,s.name,W-44,y+28,"bold 24px Arial",MUTED,"right");
-          T(ctx,money(0),44,y+28,"bold 24px Arial",MUTED,"left");
-          hline(ctx,44,W-44,y+52,"rgba(156,122,34,0.18)",1);
-        }});
-        return;
-      }
-      const lines=note?wrap(note,NFONT,W-88-24):[];
-      const noteH=lines.length?lines.length*LH+34:0;
-      B.push({h:76+items.length*48+noteH+6+56+30,draw(ctx,y){
-        T(ctx,s.name,W-44,y+30,"bold 33px Arial",GOLD,"right");
-        hline(ctx,44,W-44,y+60,"rgba(156,122,34,0.6)",3);
-        items.forEach((it,i)=>{
-          const ry=y+76+i*48+24;
-          T(ctx,it[0],W-44,ry,"bold 25px Arial",TXT,"right");
-          T(ctx,money(it[1]),44,ry,"bold 25px Arial",TXT,"left");
-        });
-        let ny=y+76+items.length*48;
-        if(lines.length){
-          ctx.fillStyle="rgba(156,122,34,0.07)";
-          rrect(ctx,44,ny+6,W-88,noteH-8,10);ctx.fill();
-          ctx.fillStyle=GOLD;ctx.fillRect(W-48,ny+6,4,noteH-8);
-          T(ctx,"הערות",W-64,ny+26,"bold 20px Arial",GOLD,"right");
-          lines.forEach((l,k)=>T(ctx,l,W-64,ny+54+k*LH,NFONT,TXT,"right"));
-        }
-        const ty=ny+noteH+6;
-        ctx.fillStyle="rgba(156,122,34,0.12)";
-        rrect(ctx,30,ty,W-60,56,12);ctx.fill();
-        T(ctx,"סה״כ "+s.name,W-50,ty+29,"bold 27px Arial",GOLD,"right");
-        T(ctx,money(s.total),50,ty+29,"bold 30px Arial",GOLD,"left");
-      }});
-    });
-
-    B.push({h:190,draw(ctx,y){
-      ctx.fillStyle="rgba(156,122,34,0.09)";
-      rrect(ctx,30,y+10,W-60,140,18);ctx.fill();
-      ctx.strokeStyle=GOLD;ctx.lineWidth=2;
-      rrect(ctx,30,y+10,W-60,140,18);ctx.stroke();
-      T(ctx,"סה״כ כלל האתר",W/2,y+52,"bold 25px Arial",MUTED,"center");
-      T(ctx,money(m.grand),W/2,y+104,"bold 60px Arial",GOLD,"center");
-    }});
-    B.push({h:30,draw(){}});
-    return B;
-  };
-})();
-</script>
-<script>
-(function(){
-  const view=document.createElement("section");
-  view.id="summaryView";
-  view.className="card hidden";
-  el("app").appendChild(view);
-
-  let mode="week";
-  let anchor=new Date();
-  anchor.setHours(12,0,0,0);
-
-  const fmt=d=>d.toLocaleDateString("en-CA");
-  const shortDate=d=>d.toLocaleDateString("he-IL",{day:"numeric",month:"numeric"});
-
-  function weekStart(d){
-    const s=new Date(d);
-    s.setDate(s.getDate()-s.getDay()); // שבוע מתחיל ביום ראשון
-    return s;
-  }
-
-  function range(){
-    if(mode==="week"){
-      const s=weekStart(anchor);
-      const e=new Date(s);e.setDate(e.getDate()+6);
-      return {s,e,label:shortDate(s)+" – "+shortDate(e)+" "+e.getFullYear()};
-    }
-    const s=new Date(anchor.getFullYear(),anchor.getMonth(),1,12);
-    const e=new Date(anchor.getFullYear(),anchor.getMonth()+1,0,12);
-    return {s,e,label:anchor.toLocaleDateString("he-IL",{month:"long",year:"numeric"})};
-  }
-
-  // כל שורות הספקים מכל הדוחות השמורים
-  function entries(){
-    const list=[];
-    (reports||[]).forEach(r=>{
-      const sup=(r.data&&r.data.suppliers)||{};
-      Object.keys(sup).forEach(sec=>{
-        (sup[sec]||[]).forEach(s=>{
-          if(!s)return;
-          const amount=Number(s.amount)||0;
-          const name=String(s.name||"").trim().replace(/\s+/g," ");
-          if(!name&&!amount)return;
-          list.push({
-            name:name||"ללא שם",
-            key:(name||"ללא שם").toLowerCase(),
-            amount:amount,
-            date:r.report_date
-          });
-        });
-      });
-    });
-    return list;
-  }
-
-  function render(){
-    const {s,e,label}=range();
-    const from=fmt(s),to=fmt(e);
-    const all=entries();
-
-    // סיכום לתקופה שנבחרה
-    const groups={};
-    all.forEach(x=>{
-      if(x.date<from||x.date>to)return;
-      const g=groups[x.key]||(groups[x.key]={name:x.name,total:0,days:new Set()});
-      g.total+=x.amount;
-      g.days.add(x.date);
-    });
-
-    // ממוצע חודשי לכל ספק על פני כל החודשים שיש לו נתונים
-    const monthly={};
-    all.forEach(x=>{
-      const g=monthly[x.key]||(monthly[x.key]={sum:0,months:new Set()});
-      g.sum+=x.amount;
-      g.months.add(String(x.date).slice(0,7));
-    });
-
-    const rows=Object.keys(groups).map(k=>{
-      const g=groups[k];
-      const days=g.days.size;
-      const m=monthly[k];
-      return {
-        name:g.name,
-        total:g.total,
-        days:days,
-        perDay:days?g.total/days:0,
-        monthAvg:m&&m.months.size?m.sum/m.months.size:0,
-        monthsCount:m?m.months.size:0
-      };
-    }).sort((a,b)=>b.total-a.total);
-
-    const grand=rows.reduce((t,r)=>t+r.total,0);
-    const isMonth=mode==="month";
-    const th='style="padding:8px;text-align:right;border-bottom:2px solid #176b45;white-space:nowrap"';
-    const td='style="padding:8px;border-bottom:1px solid #e5eae6;white-space:nowrap"';
-
-    let html='<h2>סיכום ספקים</h2>'+
-      '<div class="actions">'+
-        '<button data-act="week" class="'+(mode==="week"?"":"secondary")+'">שבועי</button>'+
-        '<button data-act="month" class="'+(mode==="month"?"":"secondary")+'">חודשי</button>'+
-      '</div>'+
-      '<div style="display:flex;align-items:center;justify-content:space-between;margin:10px 0">'+
-        '<button class="secondary" data-act="next">‹</button>'+
-        '<strong>'+escapeHtml(label)+'</strong>'+
-        '<button class="secondary" data-act="prev">›</button>'+
-      '</div>';
-
-    if(!rows.length){
-      html+='<p class="small">אין נתוני ספקים בתקופה הזו.</p>';
-    }else{
-      html+='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:15px"><tr>'+
-        '<th '+th+'>ספק</th><th '+th+'>סה״כ</th><th '+th+'>ימי הזמנה</th><th '+th+'>ממוצע להזמנה</th>'+
-        (isMonth?'<th '+th+'>ממוצע חודשי</th>':'')+
-        '</tr>';
-      rows.forEach(r=>{
-        html+='<tr><td '+td+'>'+escapeHtml(r.name)+'</td>'+
-          '<td '+td+'><strong>'+money(r.total)+'</strong></td>'+
-          '<td '+td+'>'+r.days+'</td>'+
-          '<td '+td+'>'+money(r.perDay)+'</td>'+
-          (isMonth?'<td '+td+'>'+money(r.monthAvg)+' <span class="small">('+r.monthsCount+' חו׳)</span></td>':'')+
-          '</tr>';
-      });
-      html+='</table></div>'+
-        '<div class="total"><span>סה״כ '+(isMonth?"חודש":"שבוע")+' · '+rows.length+' ספקים</span><strong>'+money(grand)+'</strong></div>';
-    }
-
-    html+='<p class="small">'+(isMonth
-      ?'ממוצע חודשי = סך כל ההזמנות מהספק חלקי מספר החודשים שבהם הזמנת ממנו (כולל החודש הנוכחי, גם אם לא הסתיים).'
-      :'ממוצע להזמנה = סה״כ חלקי מספר הימים שבהם הוזמן מהספק.')+
-      ' ספקים מזוהים לפי שם זהה.</p>'+
-      '<button class="secondary" data-act="back">חזרה לדוח</button>';
-
-    view.innerHTML=html;
-  }
-
-  view.addEventListener("click",function(ev){
-    const a=ev.target.getAttribute&&ev.target.getAttribute("data-act");
-    if(!a)return;
-    if(a==="week"||a==="month"){mode=a;render();}
-    else if(a==="prev"||a==="next"){
-      const dir=a==="prev"?-1:1;
-      if(mode==="week")anchor.setDate(anchor.getDate()+7*dir);
-      else anchor.setMonth(anchor.getMonth()+dir,1);
-      render();
-    }
-    else if(a==="back")showReport();
-  });
-
-  async function openSummary(){
-    el("reportView").classList.add("hidden");
-    el("historyView").classList.add("hidden");
-    el("settingsView").classList.add("hidden");
-    view.classList.remove("hidden");
-    view.innerHTML='<p class="small">טוען...</p>';
-    try{
-      reports=(await api("/api/reports")).reports;
-    }catch(err){
-      message(err.message);
-    }
-    render();
-  }
-
-  // כפתור בשורת הכפתורים העליונה
-  const btn=document.createElement("button");
-  btn.className="secondary";
-  btn.textContent="סיכום ספקים";
-  btn.onclick=openSummary;
-  document.querySelector("#app > .card.actions").appendChild(btn);
-
-  // שאר המסכים מסתירים את מסך הסיכום
-  ["showReport","showReports","showSettings"].forEach(name=>{
-    const orig=window[name];
-    window[name]=function(){
-      view.classList.add("hidden");
-      return orig.apply(this,arguments);
-    };
-  });
-})();
-</script>
-<script>
-(function(){
-  function ask(date){
-    return new Promise(resolve=>{
-      const wrap=document.createElement("div");
-      wrap.style.cssText="position:fixed;inset:0;background:#0007;z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px";
-      wrap.innerHTML=
-        '<div style="background:#fff;border-radius:14px;padding:20px;max-width:340px;width:100%;text-align:center;direction:rtl">'+
-        '<h3 style="margin:0 0 8px;color:#176b45">כבר קיים דוח לתאריך הזה</h3>'+
-        '<p style="margin:0 0 14px;color:#444">'+escapeHtml(date)+'<br>מה לעשות?</p>'+
-        '<button data-a="update" style="width:100%;margin:4px 0">עדכון הדוח הקיים</button>'+
-        '<button data-a="new" class="secondary" style="width:100%;margin:4px 0">שמירה כדוח נוסף</button>'+
-        '<button data-a="cancel" class="danger" style="width:100%;margin:4px 0">ביטול</button>'+
-        '</div>';
-      wrap.addEventListener("click",e=>{
-        const a=e.target.getAttribute&&e.target.getAttribute("data-a");
-        if(!a)return;
-        wrap.remove();
-        resolve(a);
-      });
-      document.body.appendChild(wrap);
-    });
-  }
-
-  const origSave=saveReport;
-  saveReport=async function(){
-    // דוח שכבר נפתח לעריכה: מעדכן אותו ישירות, בלי שאלה
-    if(currentId!==null)return origSave.apply(this,arguments);
-
-    try{
-      reports=(await api("/api/reports")).reports;
-    }catch(e){
-      return origSave.apply(this,arguments);
-    }
-
-    const date=el("reportDate").value;
-    const existing=reports.find(r=>r.report_date===date);
-    if(!existing)return origSave.apply(this,arguments);
-
-    const choice=await ask(date);
-    if(choice==="cancel")return;
-    if(choice==="update")currentId=existing.id;
-    return origSave.apply(this,arguments);
-  };
-})();
-</script>
-<script>
-(function(){
-  // כמה שורות נוספו ידנית לכל מחלקה (בנוסף למה שמוגדר בהגדרות)
-  let extra={};
-
-  function supplierRow(sectionId,i,name,amount){
-    const d=document.createElement("div");
-    d.className="supplier";
-    d.innerHTML=
-      '<div><label>שם ספק</label>'+
-      '<input data-supplier-name="'+sectionId+'" data-index="'+i+'" placeholder="שם ספק" '+
-      'list="supplierList" autocomplete="off" value="'+escapeHtml(name||"")+'"></div>'+
-      '<div><label>סכום</label>'+
-      '<input type="number" min="0" step="0.01" class="supplierAmount" '+
-      'data-supplier-amount="'+sectionId+'" data-index="'+i+'" '+
-      'value="'+escapeHtml(amount||"")+'" oninput="calculate()"></div>';
-    return d;
-  }
-
-  function nextIndex(sectionId){
-    const names=document.querySelectorAll('[dat
-<script>
-(function(){
-  // כמה שורות נוספו ידנית לכל מחלקה (בנוסף למה שמוגדר בהגדרות)
-  let extra={};
-
-  function supplierRow(sectionId,i,name,amount){
-    const d=document.createElement("div");
-    d.className="supplier";
-    d.innerHTML=
-      '<div><label>שם ספק</label>'+
-      '<input data-supplier-name="'+sectionId+'" data-index="'+i+'" placeholder="שם ספק" '+
-      'list="supplierList" autocomplete="off" value="'+escapeHtml(name||"")+'"></div>'+
-      '<div><label>סכום</label>'+
-      '<input type="number" min="0" step="0.01" class="supplierAmount" '+
-      'data-supplier-amount="'+sectionId+'" data-index="'+i+'" '+
-      'value="'+escapeHtml(amount||"")+'" oninput="calculate()"></div>';
-    return d;
-  }
-
-  function nextIndex(sectionId){
-    const names=document.querySelectorAll('[data-supplier-name="'+sectionId+'"]');
-    return names.length;
-  }
-
-  function addRow(sectionId,name,amount){
-    const totalEl=el("total_"+sectionId);
-    if(!totalEl)return null;
-    const box=totalEl.parentElement;
-    const row=supplierRow(sectionId,nextIndex(sectionId),name,amount);
-    box.parentNode.insertBefore(row,box);
-    return row;
-  }
-
-  function addButtons(){
-    settings.forEach(section=>{
-      const totalEl=el("total_"+section.id);
-      if(!totalEl)return;
-      const box=totalEl.parentElement;
-      if(box.parentNode.querySelector('[data-add-supplier="'+section.id+'"]'))return;
-      const b=document.createElement("button");
-      b.type="button";
-      b.className="secondary";
-      b.textContent="+ ספק";
-      b.setAttribute("data-add-supplier",section.id);
-      b.onclick=function(){
-        const row=addRow(section.id);
-        if(row){
-          const inp=row.querySelector("input");
-          if(inp)inp.focus();
-        }
-      };
-      box.parentNode.insertBefore(b,box);
-    });
-  }
-
-  // אחרי כל בנייה של הטופס: משחזרים שורות ידניות שנשמרו בדוח, ומוסיפים כפתורים
-  const origRender=renderSections;
-  renderSections=function(data){
-    origRender(data);
-    const saved=(data&&data.suppliers)||{};
-    settings.forEach(section=>{
-      const list=saved[section.id]||[];
-      // שורות מעבר למה שהוגדר בהגדרות
-      for(let i=section.suppliers;i<list.length;i++){
-        const s=list[i]||{};
-        addRow(section.id,s.name,s.amount);
-      }
-    });
-    addButtons();
-    calculate();
-  };
-
-  // בניית הטופס מחדש אחרי שינוי הגדרות משמרת את מה שהוקלד, כולל שורות שנוספו
-  addButtons();
-})();
-</script>
-<script>
-(function(){
-  function addRow(sectionId,name,amount){
-    const totalEl=document.getElementById("total_"+sectionId);
-    if(!totalEl)return null;
-    const box=totalEl.parentElement;
-    const i=document.querySelectorAll('[data-supplier-name="'+sectionId+'"]').length;
-    const d=document.createElement("div");
-    d.className="supplier";
-    d.innerHTML=
-      '<div><label>שם ספק</label>'+
-      '<input data-supplier-name="'+sectionId+'" data-index="'+i+'" placeholder="שם ספק" list="supplierList" autocomplete="off"></div>'+
-      '<div><label>סכום</label>'+
-      '<input type="number" min="0" step="0.01" class="supplierAmount" data-supplier-amount="'+sectionId+'" data-index="'+i+'" oninput="calculate()"></div>';
-    d.querySelector("[data-supplier-name]").value=name||"";
-    d.querySelector("[data-supplier-amount]").value=amount||"";
-    // מציבים לפני הכפתור/הערות/סה"כ הראשון שמופיע אחרי שורות הספקים
-    const btn=box.parentNode.querySelector('[data-add-supplier="'+sectionId+'"]');
-    box.parentNode.insertBefore(d,btn||box);
-    return d;
-  }
-
-  function addButtons(){
-    if(typeof settings==="undefined")return;
-    settings.forEach(section=>{
-      const totalEl=document.getElementById("total_"+section.id);
-      if(!totalEl)return;
-      const box=totalEl.parentElement;
-      if(box.parentNode.querySelector('[data-add-supplier="'+section.id+'"]'))return;
-      const b=document.createElement("button");
-      b.type="button";
-      b.className="secondary";
-      b.textContent="+ ספק";
-      b.setAttribute("data-add-supplier",section.id);
-      b.addEventListener("click",function(){
-        const row=addRow(section.id);
-        if(row)row.querySelector("input").focus();
-      });
-      box.parentNode.insertBefore(b,box);
-    });
-  }
-
-  // שחזור שורות נוספות מדוח שמור
-  function restore(data){
-    const saved=(data&&data.suppliers)||{};
-    settings.forEach(section=>{
-      const list=saved[section.id]||[];
-      for(let i=section.suppliers;i<list.length;i++){
-        const s=list[i]||{};
-        addRow(section.id,s.name,s.amount);
-      }
-    });
-  }
-
-  const origRender=window.renderSections;
-  window.renderSections=function(data){
-    origRender.apply(this,arguments);
-    addButtons();
-    restore(data);
-    calculate();
-  };
-
-  // אם הטופס כבר נבנה לפני שהבלוק רץ
-  addButtons();
-
-  // גיבוי: אם משהו בנה את הטופס בדרך אחרת, מוסיפים כפתורים כשה-DOM משתנה
-  const target=document.getElementById("sections");
-  if(target){
-    new MutationObserver(addButtons).observe(target,{childList:true});
-  }
-})();
-</script>
