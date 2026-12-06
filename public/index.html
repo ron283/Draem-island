@@ -1143,3 +1143,181 @@ async function shareWhatsApp(){
   };
 })();
 </script>
+<script>
+(function(){
+  const view=document.createElement("section");
+  view.id="summaryView";
+  view.className="card hidden";
+  el("app").appendChild(view);
+
+  let mode="week";
+  let anchor=new Date();
+  anchor.setHours(12,0,0,0);
+
+  const fmt=d=>d.toLocaleDateString("en-CA");
+  const shortDate=d=>d.toLocaleDateString("he-IL",{day:"numeric",month:"numeric"});
+
+  function weekStart(d){
+    const s=new Date(d);
+    s.setDate(s.getDate()-s.getDay()); // שבוע מתחיל ביום ראשון
+    return s;
+  }
+
+  function range(){
+    if(mode==="week"){
+      const s=weekStart(anchor);
+      const e=new Date(s);e.setDate(e.getDate()+6);
+      return {s,e,label:shortDate(s)+" – "+shortDate(e)+" "+e.getFullYear()};
+    }
+    const s=new Date(anchor.getFullYear(),anchor.getMonth(),1,12);
+    const e=new Date(anchor.getFullYear(),anchor.getMonth()+1,0,12);
+    return {s,e,label:anchor.toLocaleDateString("he-IL",{month:"long",year:"numeric"})};
+  }
+
+  // כל שורות הספקים מכל הדוחות השמורים
+  function entries(){
+    const list=[];
+    (reports||[]).forEach(r=>{
+      const sup=(r.data&&r.data.suppliers)||{};
+      Object.keys(sup).forEach(sec=>{
+        (sup[sec]||[]).forEach(s=>{
+          if(!s)return;
+          const amount=Number(s.amount)||0;
+          const name=String(s.name||"").trim().replace(/\s+/g," ");
+          if(!name&&!amount)return;
+          list.push({
+            name:name||"ללא שם",
+            key:(name||"ללא שם").toLowerCase(),
+            amount:amount,
+            date:r.report_date
+          });
+        });
+      });
+    });
+    return list;
+  }
+
+  function render(){
+    const {s,e,label}=range();
+    const from=fmt(s),to=fmt(e);
+    const all=entries();
+
+    // סיכום לתקופה שנבחרה
+    const groups={};
+    all.forEach(x=>{
+      if(x.date<from||x.date>to)return;
+      const g=groups[x.key]||(groups[x.key]={name:x.name,total:0,days:new Set()});
+      g.total+=x.amount;
+      g.days.add(x.date);
+    });
+
+    // ממוצע חודשי לכל ספק על פני כל החודשים שיש לו נתונים
+    const monthly={};
+    all.forEach(x=>{
+      const g=monthly[x.key]||(monthly[x.key]={sum:0,months:new Set()});
+      g.sum+=x.amount;
+      g.months.add(String(x.date).slice(0,7));
+    });
+
+    const rows=Object.keys(groups).map(k=>{
+      const g=groups[k];
+      const days=g.days.size;
+      const m=monthly[k];
+      return {
+        name:g.name,
+        total:g.total,
+        days:days,
+        perDay:days?g.total/days:0,
+        monthAvg:m&&m.months.size?m.sum/m.months.size:0,
+        monthsCount:m?m.months.size:0
+      };
+    }).sort((a,b)=>b.total-a.total);
+
+    const grand=rows.reduce((t,r)=>t+r.total,0);
+    const isMonth=mode==="month";
+    const th='style="padding:8px;text-align:right;border-bottom:2px solid #176b45;white-space:nowrap"';
+    const td='style="padding:8px;border-bottom:1px solid #e5eae6;white-space:nowrap"';
+
+    let html='<h2>סיכום ספקים</h2>'+
+      '<div class="actions">'+
+        '<button data-act="week" class="'+(mode==="week"?"":"secondary")+'">שבועי</button>'+
+        '<button data-act="month" class="'+(mode==="month"?"":"secondary")+'">חודשי</button>'+
+      '</div>'+
+      '<div style="display:flex;align-items:center;justify-content:space-between;margin:10px 0">'+
+        '<button class="secondary" data-act="next">‹</button>'+
+        '<strong>'+escapeHtml(label)+'</strong>'+
+        '<button class="secondary" data-act="prev">›</button>'+
+      '</div>';
+
+    if(!rows.length){
+      html+='<p class="small">אין נתוני ספקים בתקופה הזו.</p>';
+    }else{
+      html+='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:15px"><tr>'+
+        '<th '+th+'>ספק</th><th '+th+'>סה״כ</th><th '+th+'>ימי הזמנה</th><th '+th+'>ממוצע להזמנה</th>'+
+        (isMonth?'<th '+th+'>ממוצע חודשי</th>':'')+
+        '</tr>';
+      rows.forEach(r=>{
+        html+='<tr><td '+td+'>'+escapeHtml(r.name)+'</td>'+
+          '<td '+td+'><strong>'+money(r.total)+'</strong></td>'+
+          '<td '+td+'>'+r.days+'</td>'+
+          '<td '+td+'>'+money(r.perDay)+'</td>'+
+          (isMonth?'<td '+td+'>'+money(r.monthAvg)+' <span class="small">('+r.monthsCount+' חו׳)</span></td>':'')+
+          '</tr>';
+      });
+      html+='</table></div>'+
+        '<div class="total"><span>סה״כ '+(isMonth?"חודש":"שבוע")+' · '+rows.length+' ספקים</span><strong>'+money(grand)+'</strong></div>';
+    }
+
+    html+='<p class="small">'+(isMonth
+      ?'ממוצע חודשי = סך כל ההזמנות מהספק חלקי מספר החודשים שבהם הזמנת ממנו (כולל החודש הנוכחי, גם אם לא הסתיים).'
+      :'ממוצע להזמנה = סה״כ חלקי מספר הימים שבהם הוזמן מהספק.')+
+      ' ספקים מזוהים לפי שם זהה.</p>'+
+      '<button class="secondary" data-act="back">חזרה לדוח</button>';
+
+    view.innerHTML=html;
+  }
+
+  view.addEventListener("click",function(ev){
+    const a=ev.target.getAttribute&&ev.target.getAttribute("data-act");
+    if(!a)return;
+    if(a==="week"||a==="month"){mode=a;render();}
+    else if(a==="prev"||a==="next"){
+      const dir=a==="prev"?-1:1;
+      if(mode==="week")anchor.setDate(anchor.getDate()+7*dir);
+      else anchor.setMonth(anchor.getMonth()+dir,1);
+      render();
+    }
+    else if(a==="back")showReport();
+  });
+
+  async function openSummary(){
+    el("reportView").classList.add("hidden");
+    el("historyView").classList.add("hidden");
+    el("settingsView").classList.add("hidden");
+    view.classList.remove("hidden");
+    view.innerHTML='<p class="small">טוען...</p>';
+    try{
+      reports=(await api("/api/reports")).reports;
+    }catch(err){
+      message(err.message);
+    }
+    render();
+  }
+
+  // כפתור בשורת הכפתורים העליונה
+  const btn=document.createElement("button");
+  btn.className="secondary";
+  btn.textContent="סיכום ספקים";
+  btn.onclick=openSummary;
+  document.querySelector("#app > .card.actions").appendChild(btn);
+
+  // שאר המסכים מסתירים את מסך הסיכום
+  ["showReport","showReports","showSettings"].forEach(name=>{
+    const orig=window[name];
+    window[name]=function(){
+      view.classList.add("hidden");
+      return orig.apply(this,arguments);
+    };
+  });
+})();
+</script>
