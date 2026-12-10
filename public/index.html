@@ -4,6 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DREAM ISLAND - דוח סוף יום</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#176b45">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="DREAM ISLAND">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#f1f5f1;color:#20352a;font-family:Arial,sans-serif}
@@ -31,10 +39,17 @@ button.download{background:#2866a5;color:white}
 .small{color:#66766c;font-size:13px}
 .report-item{border-bottom:1px solid #e5eae6;padding:12px 0}
 #message{padding:10px;color:#a83232;font-weight:bold}
+#splash{position:fixed;inset:0;z-index:99999;background:#176b45;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;transition:opacity .5s}
+#splash.fade{opacity:0;pointer-events:none}
+#splash .name{font-size:36px;font-weight:bold;letter-spacing:7px;color:#f3e3b0}
+#splash .line{width:90px;height:3px;background:#d9bb6a;margin:18px 0 14px;border-radius:2px}
+#splash .sub{font-size:20px}
+#splash .load{margin-top:34px;font-size:14px;opacity:.75}
 @media(max-width:500px){.supplier{grid-template-columns:1fr 100px 42px}.supplier .rm{width:42px}}
 </style>
 </head>
 <body>
+<div id="splash"><div class="name">DREAM ISLAND</div><div class="line"></div><div class="sub">דוח סוף יום</div><div class="load">טוען...</div></div>
 <header><h1>DREAM ISLAND</h1></header>
 <main>
 <div id="message"></div>
@@ -136,6 +151,18 @@ async function api(url,method="GET",body,retry=true){
   return data;
 }
 
+const splashStart=Date.now();
+function hideSplash(){
+  const sp=document.getElementById("splash");
+  if(!sp)return;
+  const wait=Math.max(0,1200-(Date.now()-splashStart));
+  setTimeout(()=>{
+    sp.classList.add("fade");
+    setTimeout(()=>sp.remove(),600);
+  },wait);
+}
+setTimeout(hideSplash,8000); // גיבוי: לא נשארים על המסך אם השרת לא עונה
+
 async function start(){
   try{
     const data=await api("/api/data");
@@ -145,6 +172,8 @@ async function start(){
     newReport();
   }catch(e){
     message("שגיאה בטעינת המערכת: "+e.message);
+  }finally{
+    hideSplash();
   }
 }
 
@@ -992,6 +1021,12 @@ async function showSummary(){
     message(e.message);
   }
   renderSummary();
+}
+
+if("serviceWorker" in navigator){
+  window.addEventListener("load",()=>{
+    navigator.serviceWorker.register("sw.js").catch(()=>{});
+  });
 }
 
 start();
